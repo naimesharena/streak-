@@ -75,12 +75,14 @@ pages + assets to `mirror/<host>/…` with `mirror/manifest.json`
 (url, file, status, title, size, sha256, discovered-from).
 `--list-only` just discovers URLs without downloading.
 
-**After-login data is captured AUTOMATICALLY** with
-`tools/download_after_login.py` (PyCharm config **2b**): the program
-itself clicks every menu/dropdown/tab/popup, scrolls, and saves the
-API/JSON data (your strategies, scanners, watchlists, holdings…) to
-`mirror-after-login/` — you do not click or capture anything manually.
-(Only typing your Kite password once at login is yours.)
+**After-login data: MANUAL click, continual recording** with
+`tools/download_after_login.py` (PyCharm config **2b**, `--manual`
+default): YOU click/open any links you want in the logged-in browser,
+and the tool continually records only those pages + API/JSON data
+(your strategies, scanners, watchlists, holdings…) to
+`mirror-after-login/`. It does not auto-click or fetch random links
+(`--auto` exists only as an optional mode). Press Enter in the console
+or close the browser to stop.
 
 ## 📥 Download it yourself + run 100% offline (menus, popups, resume)
 

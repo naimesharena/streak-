@@ -25,21 +25,26 @@ permanently deleted. Full guide also in `archive/your-data.html`.
    → http://localhost:8000/dashboard/
 5. Check `mirror/manifest.json` for everything captured.
 
-## Option B — Automatic after-login capture (recommended, no manual clicking)
-Run PyCharm config **2b** (`tools/download_after_login.py`), or:
+## Option B — Manual-click recording (recommended): you click, tool records
+Run PyCharm config **2b** (`tools/download_after_login.py --manual`), or:
 ```bash
 python3 tools/download_after_login.py https://www.streak.tech/dashboard \
-    --out mirror-after-login --token token.json
+    --out mirror-after-login --token token.json --manual
 ```
-Fully automatic: the program itself clicks every menu/dropdown/tab/popup,
-auto-scrolls, follows pages-inside-pages, and saves every API/JSON
-response (your strategies with all entry/exit conditions, scanners,
-watchlists, holdings, orders) to `mirror-after-login/`, with an
-`index.html` summary and `manifest.json`. You click nothing manually;
-the only thing you type is your Kite password/PIN once at login.
-Dangerous buttons (Buy/Sell/Place Order/Logout/Delete) are never
-auto-clicked. Manual screenshot/copy is only an optional extra if some
-item is missing from the auto-capture — check `mirror-after-login/index.html`.
+Manual mode (default): a logged-in browser opens. **You** manually
+click/open any links you want (dashboard, menus, your strategies,
+scanners, watchlists...). The tool **continually records** every page
+you open and every API/JSON response it loads (your strategy
+conditions, scanner setups, holdings, orders) into
+`mirror-after-login/`, with an `index.html` summary and
+`manifest.json`. It does **not** auto-click and does **not** fetch any
+links you did not open. Press **Enter** in the PyCharm console (or close
+the browser) when finished — it saves everything and refreshes
+`token.json`. The only other thing you type is your Kite password/PIN
+once at login (inside Kite's own page, or manually in this browser if
+the saved login expired). Optional `--auto` mode exists where the
+program clicks/fetches itself; dangerous buttons (Buy/Sell/Place
+Order/Logout/Delete) are never auto-clicked in that mode.
 
 The public site + help centre (all menus/submenus, 94 FAQs) are already
 archived in `archive/` — no login needed for those.

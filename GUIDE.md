@@ -42,7 +42,7 @@ Everything else in this guide explains each step, options, and fixes.
 |---|---|---|---|
 | **1st** | `1 Login and Save Token (FIRST)` | `tools/login_and_save.py` | Opens browser → you login with Kite → **auto-saves `token.json` + `cookies.txt`** in the project root |
 | **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
-| **2b** | `2b Download After-Login Data` | `tools/download_after_login.py` | **After-login data, FULLY AUTOMATIC**: the program itself clicks every menu/dropdown/tab/popup, scrolls, visits pages-inside-pages, saves API/JSON (your strategies/scanners/holdings…) + browser storage to `mirror-after-login/`. **You click nothing.** |
+| **2b** | `2b Download After-Login Data (Manual Click)` | `tools/download_after_login.py --manual` | **After-login data, MANUAL click + continual recording**: YOU click/open any links you want in the browser; the tool records ONLY those pages + API/JSON to `mirror-after-login/`. It does **not** auto-click or fetch random links. Press **Enter** in PyCharm console (or close browser) to stop. |
 | **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | Verifies all links offline |
 | **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Runs site at http://localhost:8000/ |
 
@@ -316,12 +316,20 @@ watchlists, holdings, orders) is loaded by API calls after login.
 Capture it with the dedicated tool (PyCharm config **2b**, or):
 
 ```bash
-# Browser mode (recommended) -- FULLY AUTOMATIC: reuses token.json login,
-# the PROGRAM clicks every menu/dropdown/tab/popup itself, auto-scrolls,
-# saves rendered pages + every API/JSON response + storage.
-# You do NOT click or capture anything manually:
+# MANUAL mode (DEFAULT, recommended): reuses token.json login.
+# YOU manually click/open any links you want in the browser window.
+# The tool CONTINUALLY RECORDS every page + API/JSON response for the
+# links YOU open -- and nothing else. No auto-clicking, no fetching
+# random links by itself. Press ENTER in the PyCharm console (or close
+# the browser) when you are finished:
 python3 tools/download_after_login.py https://www.streak.tech/dashboard \
-    --out mirror-after-login --token token.json
+    --out mirror-after-login --token token.json --manual
+# (just the URL + --out + --token also defaults to manual)
+
+# AUTO mode (optional, only if you want it): the PROGRAM clicks menus
+# itself and continually fetches discovered links:
+python3 tools/download_after_login.py https://www.streak.tech/dashboard \
+    --out mirror-after-login --token token.json --auto
 
 # No-browser mode (uses cookies + Authorization token from token.json):
 python3 tools/download_after_login.py https://www.streak.tech/dashboard \
@@ -334,16 +342,27 @@ per-page storage under `__after_login__/*-storage.json`, and a refreshed
 `token.json`. If you get login/401 pages, your session expired — re-run
 config **1** (login_and_save) and try again.
 
-**Fully automatic — how it works:** for every page, the program itself
-auto-scrolls (lazy-load), then auto-clicks every safe menu/button/tab/
-dropdown/popup element (up to `--clicks 25` per page), collects the links
-that appear after each click, saves every API/JSON response loaded, and
-repeats for pages-inside-pages. Safety: it **never** clicks Buy / Sell /
-Place Order / Logout / Delete / Submit-type buttons — menus only. If
-`token.json` is missing, it automatically opens the one-time Kite login,
-saves the token, and continues by itself (only your password typing is
-yours — that cannot be automated, and must never be given to any tool).
-No manual clicking, no manual screenshots needed for the capture.
+**Manual mode — how it works:** the browser opens logged-in. You click
+and open links yourself, exactly like using the real website (menus,
+strategies, scanners, tabs...). In the background the tool continually
+records each page you open (rendered HTML, saved again when your click
+changes the page/tab) and every API/JSON response those pages load.
+It does **not** click anything itself and does **not** fetch any links
+you did not open. Press **Enter** in the PyCharm Run console (or close
+the browser window) to stop — it then saves `manifest.json`, the
+`index.html` summary and a refreshed `token.json`.
+
+If `token.json` is missing/expired, manual mode still works: login with
+Kite manually inside the recording browser itself, then click around —
+your login page is not saved as data, everything after login is.
+(Only your password typing is yours — that cannot be automated, and
+must never be given to any tool.)
+
+**Auto mode (`--auto`, optional):** the program itself auto-scrolls and
+auto-clicks every safe menu/button/tab/dropdown (up to `--clicks 25`
+per page) and continually fetches discovered links. Safety: it **never**
+clicks Buy / Sell / Place Order / Logout / Delete / Submit-type
+buttons — menus only.
 
 ---
 ## 7. Step 6 — Test offline (same working as online)
@@ -378,17 +397,17 @@ Tips:
 - [ ] Offline: Page 1 loads, every dropdown/popup opens its pages
 - [ ] Offline: dashboard pages + JS navigation work
 - [ ] `mirror/manifest.json` reviewed (search for `error` / non-200)
-- [ ] After-login AUTO capture checked: `mirror-after-login/index.html` shows pages + API files (Step 6b)
+- [ ] After-login MANUAL capture checked: `mirror-after-login/index.html` shows pages + API files for the links you opened (Step 6b)
 - [ ] `cookies.txt` deleted from the folder
 
 ---
 
-## 8. Step 7 — Check your AUTO-captured personal data (no manual capture)
+## 8. Step 7 — Check your captured personal data
 
 Your private data (strategy conditions, scanner setups, watchlists,
-holdings, orders) is captured **automatically** by config **2b**
-(Step 6b): the program clicks every menu itself and saves the API/JSON
-responses. No manual clicking or screenshots are needed. Just verify:
+holdings, orders) is recorded by config **2b** (Step 6b) while **you**
+click through the logged-in browser yourself: every page you open and
+its API/JSON responses are saved continually. Just verify:
 
 1. Open `mirror-after-login/index.html` — check the **Pages** and
    **API / JSON data** counts are not zero.

@@ -6,12 +6,20 @@ The normal downloader saves pages. This tool goes one step further for
 logged-in app data (your dashboard, strategies, scanners, watchlists,
 holdings, orders -- loaded by the app through API calls after login):
 
-  BROWSER MODE (recommended, needs Playwright):
-    python3 tools/download_after_login.py
-    -> opens Chromium WITH your saved login (token.json from
-       login_and_save.py), visits the dashboard and every menu/submenu
-       page it discovers, clicks dropdowns/popups, scrolls (lazy load),
-       and saves for every page:
+  MANUAL MODE (DEFAULT, needs Playwright) -- as requested:
+    python3 tools/download_after_login.py            (or --manual)
+    -> opens Chromium WITH your saved login (token.json). YOU manually
+       click / open whatever links YOU want (dashboard, menus,
+       strategies, scanners...). The tool CONTINUALLY RECORDS, in the
+       background, every page and API/JSON response for the links YOU
+       open -- and nothing else. It does NOT auto-click and does NOT
+       fetch random links by itself. Press ENTER in the PyCharm console
+       (or close the browser) when finished; it then saves manifest,
+       summary and a refreshed token.json.
+    AUTO MODE (optional, --auto): the program itself clicks menus and
+       continually fetches discovered links. Use only if you want that.
+
+  BROWSER MODES save, for every page you open:
          * rendered HTML            -> mirror-after-login/<host>/.../*.html
          * API/JSON responses loaded -> mirror-after-login/<api-host>/.../*.json
            (strategies, scanners, watchlists, holdings, orders, profile…)
@@ -27,20 +35,19 @@ holdings, orders -- loaded by the app through API calls after login):
        (Endpoints that need fresh in-browser tokens may return 401 --
        browser mode is the reliable one for app data.)
 
-FULLY AUTOMATIC (as requested from the start): you do NOT click menus,
-dropdowns or pages yourself, and you do NOT capture anything manually.
-The program itself clicks every safe menu/button/tab/popup element,
-scrolls, follows pages-inside-pages, and saves the API data. The ONLY
-thing you ever type is your Kite password/PIN once, inside Kite's own
-page, during login (config 1 -- or auto-opened by this tool if
-token.json is missing). After that: press Run, wait, done.
+MANUAL is the default (see above): you click, the tool records
+continually only what you open. The ONLY other thing you type is your
+Kite password/PIN once, inside Kite's own page, during login (config 1
+-- or auto-opened by this tool if token.json is missing; in manual mode
+you can also just login inside the recording browser itself).
 
-SAFETY: auto-click NEVER clicks Buy/Sell/Place Order/Logout/Delete/
-Submit-type/trade buttons (see DANGEROUS_CLICK_WORDS). It only clicks
-navigation-type elements (menus, tabs, dropdowns, expanders).
+AUTO mode (--auto) safety: its auto-click NEVER clicks Buy/Sell/
+Place Order/Logout/Delete/Submit-type/trade buttons (see
+DANGEROUS_CLICK_WORDS). It only clicks navigation-type elements.
 
 Run order in PyCharm:  1 Login and Save Token  ->  2b Download After-Login
-Data (auto)  ->  3 Check Offline Links  ->  4 Run Offline Website.
+Data (manual click, auto record)  ->  3 Check Offline Links  ->  4 Run
+Offline Website.
 
 🔐 Uses your saved login. Never share token.json/cookies.txt. Delete
    them after downloading. Login sessions expire -- if you get 401/login
@@ -53,6 +60,7 @@ import hashlib
 import json
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from collections import deque
@@ -299,6 +307,193 @@ def run_static(args, cookies, auth_headers) -> int:
 
 
 # ------------------------------------------------------------------ browser
+def browser_mode(args) -> str:
+    """static > manual > auto; default is MANUAL (user clicks, tool records)."""
+    if getattr(args, "static", False):
+        return "static"
+    if getattr(args, "manual", False):
+        return "manual"
+    if getattr(args, "auto", False):
+        return "auto"
+    return "manual"
+
+
+def prepare_state(args, token_path):
+    """Saved Playwright login from token.json; auto-opens the one-time
+    Kite login (login_and_save) only if there is no usable token."""
+    state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
+    if not state and getattr(args, "auto_login", True) and las is not None:
+        print("[auto-login] No usable token.json found -- opening the login ONCE.")
+        print("[auto-login] Type your Kite password/PIN in that browser window. "
+              "After that, capture starts -- in manual mode YOU click the pages.")
+        try:
+            las.run_browser(args.start, 300, ROOT)
+        except Exception as e:
+            print(f"[auto-login] failed: {e}")
+        state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
+    return state
+
+
+def flush_responses(responses, start_idx, out, by_url, source_url, extra_hosts):
+    """Save every not-yet-saved API/asset response (manual recording)."""
+    idx, saved = start_idx, 0
+    while idx < len(responses):
+        r = responses[idx]; idx += 1
+        try:
+            if r.status != 200:
+                continue
+            ctype = (r.headers or {}).get("content-type", "")
+            ext = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
+            if is_api_response(r.url, ctype) or ext in ds.ASSET_EXTS:
+                body = r.body()
+                if save_bytes(out, r.url, body, ctype.split(";")[0], by_url,
+                              source_url, 0, extra_hosts):
+                    saved += 1
+                    if is_api_response(r.url, ctype):
+                        print(f"    [manual-record] API {r.url} ({len(body)} bytes)")
+        except Exception:
+            continue
+    return idx, saved
+
+
+def snapshot_page(page, out, by_url, extra_hosts):
+    """Save current rendered DOM + browser storage for page.url.
+    Returns (url, sha256) or (None, '')."""
+    try:
+        url = page.url
+        content = page.content()
+    except Exception:
+        return None, ""
+    if not url:
+        return None, ""
+    data = content.encode("utf-8")
+    save_bytes(out, url, data, "text/html", by_url, "manual", 0, extra_hosts)
+    try:
+        storage = {"url": url,
+                   "local_storage": page.evaluate("() => Object.fromEntries(Object.entries(localStorage))"),
+                   "session_storage": page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))")}
+        sp = out / (urllib.parse.urlparse(url).hostname or "streak.tech") / "__after_login__" / f"{slug_for(url)}-storage.json"
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps(storage, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return url, hashlib.sha256(data).hexdigest()
+
+
+def run_manual(args, token_path: Path | None) -> int:
+    """MANUAL mode (default): YOU click/open links in the browser yourself;
+    the tool continually records every page + API response for the links
+    YOU open. It never auto-clicks and never fetches links on its own.
+    Stop by pressing ENTER in this console or closing the browser."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print(f"Playwright is not installed ({e}).")
+        print("Install once:  pip install playwright  &&  playwright install chromium")
+        print("Or run with --static (no browser):  python3 tools/download_after_login.py --static")
+        return 2
+    if args.headless:
+        print("[manual] --headless does not work in manual mode (you need to click in a visible browser); forcing visible window.")
+    out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
+    by_url = ds.load_manifest(out) if args.resume else {}
+    state = prepare_state(args, token_path)
+    if not state:
+        print("[manual] No saved login found -- browser will open logged-out. "
+              "Login with Kite manually in it, then click around; everything you open will be recorded.")
+    print("=" * 70)
+    print("MANUAL MODE: click / open any links YOU want in the browser window.")
+    print("This tool continually records ONLY those pages + their API/JSON data.")
+    print("It will NOT auto-click or fetch any other links by itself.")
+    print("When finished: press ENTER here in the PyCharm console (or close the browser).")
+    print("=" * 70)
+    stop = threading.Event()
+    def _wait_enter():
+        try:
+            sys.stdin.readline()
+        except Exception:
+            pass
+        stop.set()
+    threading.Thread(target=_wait_enter, daemon=True).start()
+    responses: list = []
+    flushed, total_api = 0, 0
+    visited: list[str] = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False)  # manual needs a visible window
+        ctx = browser.new_context(storage_state=state) if state else browser.new_context()
+        page = ctx.new_page()
+        page.on("response", lambda r: responses.append(r))
+        try:
+            page.goto(args.start, wait_until="domcontentloaded", timeout=int(args.timeout * 1000))
+        except Exception:
+            try:
+                page.wait_for_timeout(1500)
+            except Exception:
+                pass
+        last_url, last_hash, last_snap = "", "", 0.0
+        while not stop.is_set():
+            flushed, n = flush_responses(responses, flushed, out, by_url,
+                                         last_url or args.start, args.extra_host)
+            total_api += n
+            try:
+                if page.is_closed():
+                    print("[manual] browser closed -- finishing.")
+                    break
+                cur = page.url
+            except Exception:
+                break
+            now = time.time()
+            if cur and cur != last_url:
+                u, h = snapshot_page(page, out, by_url, args.extra_host)
+                if u:
+                    visited.append(u); last_url, last_hash, last_snap = u, h, now
+                    print(f"[manual] recording page you opened: {u}")
+            elif cur and now - last_snap >= 5:
+                try:
+                    h_now = hashlib.sha256(page.content().encode("utf-8")).hexdigest()
+                except Exception:
+                    h_now = ""
+                if h_now and h_now != last_hash:
+                    u, h = snapshot_page(page, out, by_url, args.extra_host)
+                    if u:
+                        last_url, last_hash, last_snap = u, h, now
+                        print(f"[manual] recording updated page (your click/tab): {u}")
+            try:
+                page.wait_for_timeout(700)
+            except Exception:
+                break
+        # final flush + snapshot + refreshed login, while browser still open
+        try:
+            flushed, n = flush_responses(responses, flushed, out, by_url,
+                                         last_url or args.start, args.extra_host)
+            total_api += n
+            snapshot_page(page, out, by_url, args.extra_host)
+        except Exception:
+            pass
+        if las is not None:
+            try:
+                local, session = {}, {}
+                try:
+                    local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
+                    session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
+                except Exception:
+                    pass
+                tp, cp = las.save_login_files(ctx.cookies(), page.url, local, session, ROOT)
+                print(f"[login] refreshed {tp} + {cp}")
+            except Exception as e:
+                print(f"[login] could not refresh token.json: {e}")
+        try:
+            browser.close()
+        except Exception:
+            pass
+    ds.save_manifest(out, by_url)
+    write_summary(out, by_url, args.start)
+    print(f"\nDone (manual). You opened {len(set(visited))} page(s); "
+          f"{total_api} API/asset response(s) recorded; {len(by_url)} files in {out}.")
+    print("Only links YOU opened were recorded -- no auto-fetching was done. "
+          f"Open {out}/index.html for the summary.")
+    return 0
+
+
 def run_browser(args, token_path: Path | None) -> int:
     try:
         from playwright.sync_api import sync_playwright
@@ -309,19 +504,10 @@ def run_browser(args, token_path: Path | None) -> int:
         return 2
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     by_url = ds.load_manifest(out) if args.resume else {}
-    state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
-    if not state and getattr(args, "auto_login", True) and las is not None:
-        print("[auto-login] No usable token.json found -- opening the login ONCE, automatically.")
-        print("[auto-login] Type your Kite password/PIN in that browser window; "
-              "after that everything (menus, pages, data) runs AUTO, no clicking by you.")
-        try:
-            las.run_browser(args.start, 300, ROOT)
-        except Exception as e:
-            print(f"[auto-login] failed: {e}")
-        state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
+    state = prepare_state(args, token_path)
     if not state:
         print("[login] No usable token.json. Run PyCharm config 1 (Login and Save Token) "
-              "first, then config 2b again.")
+              "first, then config 2b with --auto again. (Default manual mode does not need this.)")
         return 2
     queue: deque[tuple[str, int, str]] = deque()
     seen: set[str] = set()
@@ -428,17 +614,19 @@ def run_browser(args, token_path: Path | None) -> int:
 
 def main(argv=None) -> int:
     _utf8_console()
-    ap = argparse.ArgumentParser(description="Download AFTER-LOGIN data: dashboard pages + API/JSON (strategies, scanners, holdings…) + browser storage")
+    ap = argparse.ArgumentParser(description="Download AFTER-LOGIN data MANUAL (default): you click in the browser, tool continually records any links you open + API/JSON. --auto = program clicks/fetches itself.")
     ap.add_argument("start_url", nargs="?", help="first logged-in page (default: dashboard); same as --start")
     ap.add_argument("--start", default=DEFAULT_START, help="first logged-in page (default: dashboard)")
     ap.add_argument("--out", default="mirror-after-login")
     ap.add_argument("--token", default="token.json", help="token.json from login_and_save.py (project root)")
     ap.add_argument("--cookies", help="cookies.txt alternative to --token")
     ap.add_argument("--static", action="store_true", help="no browser: fetch pages/APIs with cookies+token directly")
+    ap.add_argument("--manual", action="store_true", help="MANUAL mode (DEFAULT): YOU click/open links in the visible browser; tool continually records only what you open, until ENTER/browser close. No auto-clicking, no fetching random links")
+    ap.add_argument("--auto", action="store_true", help="AUTO mode (optional): program itself clicks menus/tabs and continually fetches discovered links (previous behaviour)")
     ap.add_argument("--headless", action="store_true", help="browser mode without a visible window (login must already be in token.json)")
     ap.add_argument("--max-depth", type=int, default=4)
     ap.add_argument("--max-pages", type=int, default=300)
-    ap.add_argument("--clicks", type=int, default=25, help="AUTO: max safe menu/button/tab elements the program clicks itself per page (default 25; Buy/Sell/Order/Logout-type buttons are never clicked)")
+    ap.add_argument("--clicks", type=int, default=25, help="AUTO mode only: max safe menu/button/tab elements the program clicks itself per page (default 25; Buy/Sell/Order/Logout-type buttons are never clicked)")
     ap.add_argument("--auto-login", action=argparse.BooleanOptionalAction, default=True, help="if token.json is missing/expired, automatically open the one-time Kite login, save token.json, then continue AUTO (use --no-auto-login to require config 1 first)")
     ap.add_argument("--delay", type=float, default=0.3)
     ap.add_argument("--timeout", type=float, default=30)
@@ -455,12 +643,15 @@ def main(argv=None) -> int:
     if token_path and token_path.exists():
         cookies.update(ds.load_cookies_from_token(str(token_path)))
         auth_headers = ds.load_auth_header(str(token_path))
-    if args.static:
+    mode = browser_mode(args)
+    if mode == "static":
         if not cookies and not auth_headers:
             print("[login] no token.json/cookies found -- static mode will only get public pages. "
                   "Run login_and_save.py first (PyCharm config 1).")
         return run_static(args, cookies, auth_headers)
-    return run_browser(args, token_path)
+    if mode == "auto":
+        return run_browser(args, token_path)
+    return run_manual(args, token_path)
 
 
 if __name__ == "__main__":

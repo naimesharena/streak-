@@ -75,11 +75,11 @@ Client-side routes that have no file (SPA pages like
 like the online server — so in-app navigation keeps working offline.
 
 > Note: pages whose *data* loads by API calls after login (your
-> strategy lists, live prices) are captured automatically with
-> `tools/download_after_login.py` (PyCharm config **2b**): the program
-> clicks every menu/dropdown/tab itself — you click nothing manually —
-> and saves the API/JSON data to `mirror-after-login/`. See
-> `LOGIN_AND_YOUR_DATA.md`.
+> strategy lists, live prices) are recorded with
+> `tools/download_after_login.py` (PyCharm config **2b**, manual mode):
+> YOU click/open links yourself in the browser, and the tool continually
+> records only those pages + API/JSON data to `mirror-after-login/` —
+> it does not auto-fetch random links. See `LOGIN_AND_YOUR_DATA.md`.
 
 ## One-command shortcut
 
@@ -107,8 +107,9 @@ otherwise), and `check_offline.py` also verifies JS chunk references.
 What JS **cannot** do offline: call the live Streak/Kite servers
 (prices, orders, login) — after shutdown those servers are gone, no
 download can change that. Your personal strategy/scanner *data* is
-captured automatically after login by `tools/download_after_login.py`
-(config **2b**) — no manual capture needed (see `LOGIN_AND_YOUR_DATA.md`).
+recorded after login by `tools/download_after_login.py` (config **2b**,
+manual mode: you click, it continually records what you open) — see
+`LOGIN_AND_YOUR_DATA.md`.
 
 **Recommendation:** for the dashboard/app, always add `--render`:
 `pip install playwright && playwright install chromium` once, then

@@ -516,6 +516,61 @@ class TestFullyAutomaticAfterLogin(unittest.TestCase):
         src = (Path(__file__).resolve().parent.parent / "tools"
                / "download_after_login.py").read_text(encoding="utf-8")
         self.assertIn("las.run_browser", src)          # auto-opens login if no token
-        self.assertIn("FULLY AUTOMATIC", src)
-        self.assertIn("auto_explore_page", src)
+        self.assertIn("auto_explore_page", src)        # --auto mode only
         self.assertIn("--no-auto-login", src)
+        self.assertIn("def run_manual", src)           # manual mode (default)
+        self.assertIn("--manual", src)
+
+
+class TestManualRecordingMode(unittest.TestCase):
+    """User correction: MANUAL, not auto. User clicks links themselves;
+    tool continually records only what user opens -- it must not
+    auto-click / continually fetch any (random) links by itself."""
+
+    def test_browser_mode_defaults_to_manual(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        from types import SimpleNamespace as NS
+        self.assertEqual(dal.browser_mode(NS(static=False, manual=False, auto=False)), "manual")
+        self.assertEqual(dal.browser_mode(NS(static=False, manual=True, auto=False)), "manual")
+        self.assertEqual(dal.browser_mode(NS(static=False, manual=False, auto=True)), "auto")
+        self.assertEqual(dal.browser_mode(NS(static=True, manual=False, auto=True)), "static")
+        # manual wins if both given: user asked manual, not auto
+        self.assertEqual(dal.browser_mode(NS(static=False, manual=True, auto=True)), "manual")
+
+    def test_manual_runner_never_auto_clicks(self):
+        src = (Path(__file__).resolve().parent.parent / "tools"
+               / "download_after_login.py").read_text(encoding="utf-8")
+        manual_src = src.split("def run_manual")[1].split("def run_browser")[0]
+        self.assertNotIn("auto_explore_page", manual_src)
+        self.assertIn("flush_responses", manual_src)       # continually records
+        self.assertIn("sys.stdin.readline", manual_src)    # ENTER to stop
+        self.assertIn("snapshot_page", manual_src)         # saves pages user opens
+
+    def test_flush_responses_records_only_given_responses(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+
+        class Resp:
+            def __init__(self, url, body, ctype="application/json", status=200):
+                self.url, self._body, self.headers, self.status = url, body, {"content-type": ctype}, status
+            def body(self): return self._body
+
+        responses = [
+            Resp("https://127.0.0.1/api/strategies", b'{"strategies": [{"name": "Mine"}]}'),
+            Resp("https://127.0.0.1/api/orders", b'{}', status=401),          # skipped
+            Resp("https://127.0.0.1/pixel.gif", b'GIF89a', ctype="image/gif"),
+            Resp("https://127.0.0.1/dashboard", b'<html></html>', ctype="text/html"),  # not api/asset
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mirror-after-login"; by_url = {}
+            idx, saved = dal.flush_responses(responses, 0, out, by_url,
+                                             "https://127.0.0.1/dashboard", ["127.0.0.1"])
+            self.assertEqual(idx, 4)
+            self.assertEqual(saved, 2)  # strategies JSON + gif only
+            # second flush with same start idx records nothing new (continual, no dup fetch)
+            idx2, saved2 = dal.flush_responses(responses, idx, out, by_url,
+                                               "https://127.0.0.1/dashboard", ["127.0.0.1"])
+            self.assertEqual((idx2, saved2), (4, 0))
+            saved_files = [p for p in out.rglob("*") if p.is_file()]
+            self.assertTrue(any("strategies" in str(p) for p in saved_files))
