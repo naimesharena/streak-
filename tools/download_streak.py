@@ -83,7 +83,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 DEFAULT_SEEDS = [
     "https://www.streak.tech/",
@@ -176,19 +176,42 @@ def normalise(url: str, base: str) -> str | None:
 def local_path_for(url: str, out: Path) -> Path:
     """The ONE mapping used both for saving and for offline rewriting.
     /dashboard, /dashboard/ and relative 'dashboard' all land on
-    <host>/dashboard/index.html; query strings get a stable suffix."""
+    <host>/dashboard/index.html; query strings get a stable suffix
+    (e.g. /strategy?defaultType=equity -> <host>/strategy/index.html__defaultType_equity).
+
+    Windows-safe: build the path from PurePosixPath parts joined onto
+    out/host. The old `out / host / path.lstrip("/")` broke on Windows
+    for query URLs: Path(path) rendered with backslashes, lstrip("/")
+    did not remove the leading "\", and a rooted component silently
+    discarded out+host (ValueError: dest is not in subpath of out)."""
     p = urllib.parse.urlparse(url)
     host = p.hostname or "streak.tech"
-    path = urllib.parse.unquote(p.path or "/")
-    if path.endswith("/"):
-        path += "index.html"
-    elif "." not in Path(path).name:
-        path += "/index.html"
+    raw = urllib.parse.unquote(p.path or "/")
+    if raw.endswith("/"):
+        raw += "index.html"
+    elif "." not in PurePosixPath(raw).name:
+        raw += "/index.html"
+    parts = [seg for seg in raw.split("/") if seg not in ("", ".")]
+    parts = ["__" if seg == ".." else seg for seg in parts]  # never escape out/
+    if not parts:
+        parts = ["index.html"]
     if p.query:
         q = re.sub(r"[^A-Za-z0-9._-]+", "_", p.query)[:80]
-        stem = Path(path)
-        path = str(stem.with_name(f"{stem.name}__{q}"))
-    return out / host / path.lstrip("/")
+        parts[-1] = f"{parts[-1]}__{q}"
+    dest = Path(out) / host
+    for seg in parts:
+        dest = dest / seg
+    return dest
+
+
+def relative_local_path(dest: Path, out: Path) -> str:
+    """dest relative to out, safely. Lexical first; resolved fallback so a
+    relative-vs-absolute or Windows rooted-path mismatch can never crash
+    a download (reported: ValueError in save_bytes for query URLs)."""
+    try:
+        return str(dest.relative_to(out))
+    except ValueError:
+        return str(Path(dest).resolve().relative_to(Path(out).resolve()))
 
 
 def load_cookies(path: str | None, cookie_string: str | None) -> dict:
@@ -447,7 +470,7 @@ def save_rendered_assets(assets, out: Path, discovered_from: str, by_url: dict,
         by_url[url] = {"url": url, "depth": depth, "discovered_from": discovered_from,
                        "status": 200, "content_type": ctype, "bytes": len(body),
                        "sha256": hashlib.sha256(body).hexdigest(), "title": "",
-                       "local_file": str(dest.relative_to(out)), "error": "",
+                       "local_file": relative_local_path(dest, out), "error": "",
                        "resumed_skip": False}
         saved += 1
     return saved
@@ -677,7 +700,7 @@ def main(argv=None) -> int:
                 if args.rewrite and text and (is_html or ext == ".css"):
                     data = rewrite_links(text, url, out, args.extra_host).encode("utf-8")
                 dest.write_bytes(data)
-                entry["local_file"] = str(dest.relative_to(out))
+                entry["local_file"] = relative_local_path(dest, out)
                 stats["downloaded"] += 1
                 by_url[url] = entry
                 if rendered_assets:  # JS/CSS/JSON the browser loaded for this page

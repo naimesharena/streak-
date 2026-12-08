@@ -327,12 +327,17 @@ def save_bytes(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
     if not body or not ds.is_allowed(url, extra_hosts):
         return False
     dest = ds.local_path_for(url, out)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(body)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
+        local_file = ds.relative_local_path(dest, Path(out))
+    except Exception as e:  # one bad page/URL must never kill the recording
+        print(f"    [save] WARNING could not save {url}: {e}")
+        return False
     by_url[url] = {"url": url, "depth": depth, "discovered_from": discovered_from,
                    "status": 200, "content_type": ctype, "bytes": len(body),
                    "sha256": hashlib.sha256(body).hexdigest(), "title": "",
-                   "local_file": str(dest.relative_to(out)), "error": "",
+                   "local_file": local_file, "error": "",
                    "resumed_skip": False}
     return True
 
@@ -461,7 +466,11 @@ def snapshot_page(page, out, by_url, extra_hosts):
     if not url:
         return None, ""
     data = content.encode("utf-8")
-    save_bytes(out, url, data, "text/html", by_url, "manual", 0, extra_hosts)
+    try:
+        save_bytes(out, url, data, "text/html", by_url, "manual", 0, extra_hosts)
+    except Exception as e:  # never let one page kill manual recording
+        print(f"[manual] WARNING could not save page {url}: {e}")
+        return None, ""
     try:
         storage = {"url": url,
                    "local_storage": page.evaluate("() => Object.fromEntries(Object.entries(localStorage))"),

@@ -1,4 +1,5 @@
 """Tests for tools/download_streak.py (stdlib unittest, no network beyond localhost)."""
+import os
 import sys
 import threading
 import unittest
@@ -656,3 +657,55 @@ class TestSavedLoginNotAccepted(unittest.TestCase):
         src = (Path(__file__).resolve().parent.parent / "tools" / "login_and_save.py").read_text(encoding="utf-8")
         self.assertIn("page_shows_login(page)", src)
         self.assertIn("wait_for_timeout(3000)", src)  # settle delay before capturing cookies
+
+
+class TestQueryUrlWindowsCrash(unittest.TestCase):
+    """Regression (user traceback): clicking
+    /strategy?defaultType=equity in manual mode crashed with
+    ValueError: '\\strategy\\index.html__defaultType_equity' is not in
+    subpath of 'mirror-after-login'. Root cause: Windows Path rendering
+    with backslashes defeated lstrip('/') in local_path_for, producing a
+    rooted path that discarded out/host."""
+
+    URL = "https://www.streak.tech/strategy?defaultType=equity"
+
+    def test_local_path_for_query_url_stays_under_out(self):
+        out = Path("mirror-after-login")  # relative, like user's PyCharm run
+        dest = ds.local_path_for(self.URL, out)
+        rel = dest.relative_to(out)  # must not raise
+        self.assertEqual(rel.parts, ("www.streak.tech", "strategy",
+                                     "index.html__defaultType_equity"))
+        # unchanged mappings for ordinary URLs
+        self.assertEqual(ds.local_path_for("https://www.streak.tech/dashboard", out).relative_to(out).parts,
+                         ("www.streak.tech", "dashboard", "index.html"))
+        self.assertEqual(ds.local_path_for("https://www.streak.tech/", out).relative_to(out).parts,
+                         ("www.streak.tech", "index.html"))
+        self.assertEqual(ds.relative_local_path(dest, out), str(rel))
+
+    def test_save_bytes_and_snapshot_with_reported_url(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cwd = Path.cwd()
+            os.chdir(tmp)  # relative out, exactly like the reported traceback
+            try:
+                out = Path("mirror-after-login")
+                by_url = {}
+                ok = dal.save_bytes(out, self.URL, b"<html>strategy</html>", "text/html",
+                                    by_url, "manual", 0, [])
+                self.assertTrue(ok)
+                saved = out / "www.streak.tech" / "strategy" / "index.html__defaultType_equity"
+                self.assertTrue(saved.exists())
+                self.assertEqual(by_url[self.URL]["local_file"],
+                                 str(Path("www.streak.tech") / "strategy" / "index.html__defaultType_equity"))
+
+                class FakePage:
+                    url = TestQueryUrlWindowsCrash.URL
+                    def content(self): return "<html>strategy page</html>"
+                    def evaluate(self, script): return {}
+
+                u, h = dal.snapshot_page(FakePage(), out, by_url, [])
+                self.assertEqual(u, self.URL)
+                self.assertTrue(h)
+            finally:
+                os.chdir(old_cwd)
