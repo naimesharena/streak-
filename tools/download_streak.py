@@ -1,42 +1,64 @@
 #!/usr/bin/env python3
 """
-download_streak.py -- Mirror the ENTIRE streak.tech website, including the
-login-gated dashboard/app, before it shuts down on 10 Dec 2026, 4:00 PM IST.
+download_streak.py -- Download the ENTIRE streak.tech website, page by page,
+menu by menu, and make it work perfectly OFFLINE.
 
-What it does
-------------
-* Breadth-first crawls every menu / submenu / dropdown link it finds
-  (<a href>, <link>, <script src>, <img src>, srcset, CSS url(...),
-  robots.txt and sitemap.xml), across the allowed streak.tech hosts.
-* Downloads pages + assets (CSS/JS/images/fonts) to  mirror/<host>/<path>.
-* Supports the LOGIN-GATED app: after you "Login with Kite" in your own
-  browser, export your session cookies (see LOGIN_AND_YOUR_DATA.md) and
-  pass  --cookies cookies.txt  .  The crawler then replays that session so
-  /dashboard, Scalper, Strategies, Scanners, Watchlist, Holdings,
-  Order Book / Positions etc. are captured too.
-  NEVER share your password, Kite PIN, or cookies.txt with anyone.
-* Writes manifest.json + manifest.csv (url, local file, status, title,
-  bytes, sha256, discovered-from) so you can prove what was captured.
-* --list-only : only discover/print URLs, download nothing.
-* --rewrite   : rewrite absolute asset/page URLs in saved HTML/CSS to
-  local relative paths so the mirror browses offline (best effort).
+How the crawl works (like a visitor clicking):
+  Start at page 1 (any URL -- positional argument or --seed) -> follow every
+  link on it, including hidden dropdown menus, popup menus, nav bars,
+  footers, <form> actions and links that only exist inside JS bundles ->
+  those pages link to sub-pages, which link deeper, and so on (BFS)
+  until --max-depth / --max-pages.  robots.txt and sitemap.xml are read too.
 
-Stdlib only -- no pip install needed.  Python 3.9+.
+"Oops, I forgot a function on page 1"  ->  just run it again from page 1:
+  python3 tools/download_streak.py https://www.streak.tech/dashboard \\
+      --out mirror --cookies cookies.txt --rewrite
+  RESUME is on by default: already-downloaded pages are NOT re-downloaded
+  (their saved files are re-scanned for links, and the start page itself is
+  always re-fetched), so only NEW / missing pages are downloaded.
+  Use --force to re-download everything, --no-resume to ignore the old
+  manifest.  If an earlier run forgot --rewrite, re-running with --rewrite
+  rewrites the saved files in place without re-downloading.
+
+Offline mode (same working as online):
+  --rewrite rewrites every internal link in saved HTML/CSS (href, src,
+  action, srcset, CSS url(), single/double quotes, absolute, relative and
+  protocol-relative URLs, fragments kept) to the local mirror file, using
+  the same URL->file mapping the crawler saved with.  Then serve it with
+  tools/offline_server.py (SPA fallback included, so client-side routes
+  like /dashboard/strategies also work) and prove the links with
+  tools/check_offline.py.
+
+Login (dashboard): after "Login with Kite" in YOUR browser, export cookies
+  to cookies.txt and pass --cookies cookies.txt.  NEVER share your
+  password, Kite PIN, or cookies.txt with anyone.
+
+Optional rendered crawl: --render uses Playwright (if installed) to load
+  each page in a real browser, click/hover dropdown & popup buttons, and
+  save the rendered DOM -- catches menus that only appear after a click.
+  Without Playwright it prints a hint and continues with the static crawl.
+
+Stdlib only (Playwright optional).  Python 3.9+.
 
 Examples
 --------
-  # 1) Public pages only (no login):
-  python3 tools/download_streak.py --out mirror
+  # Whole public site, starting at page 1:
+  python3 tools/download_streak.py https://www.streak.tech/ --out mirror --rewrite
 
-  # 2) Full site incl. logged-in dashboard (recommended, before 10 Dec):
-  python3 tools/download_streak.py --out mirror --cookies cookies.txt
+  # Logged-in dashboard incl. all menus/submenus (before 10 Dec 2026):
+  python3 tools/download_streak.py https://www.streak.tech/dashboard \\
+      --out mirror --cookies cookies.txt --rewrite --max-depth 8
 
-  # 3) Just list every URL in all menus/submenus/dropdowns:
+  # Later: you remembered a missed page/function on page 1 -> resume:
+  python3 tools/download_streak.py https://www.streak.tech/dashboard \\
+      --out mirror --cookies cookies.txt --rewrite
+
+  # Only crawl from one page (ignore default seeds):
+  python3 tools/download_streak.py https://www.streak.tech/dashboard \\
+      --only-seed --out mirror --cookies cookies.txt --rewrite
+
+  # Just list every URL in all menus/submenus/dropdowns:
   python3 tools/download_streak.py --list-only
-
-  # 4) Resume / go deeper:
-  python3 tools/download_streak.py --out mirror --cookies cookies.txt \
-      --max-depth 8 --max-pages 5000 --delay 0.3
 """
 from __future__ import annotations
 
@@ -45,7 +67,6 @@ import csv
 import hashlib
 import html
 import json
-import mimetypes
 import os
 import re
 import sys
@@ -69,32 +90,43 @@ DEFAULT_SEEDS = [
     "https://beta.streak.tech/dashboard",
     "https://help.streak.tech/",
 ]
-# Hosts that belong to the Streak website (sub-domains included via suffix).
 ALLOWED_SUFFIXES = ("streak.tech",)
-# Extra seed file shipped in this repo: every help article + every FAQ URL
-# discovered by crawling help.streak.tech menus (see archive/data/seeds.txt).
 SEED_FILE = Path(__file__).resolve().parent.parent / "archive" / "data" / "seeds.txt"
 
-SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "data:", "sms:")
+SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "data:", "sms:", "blob:")
 ASSET_EXTS = {".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
               ".ico", ".woff", ".woff2", ".ttf", ".eot", ".json", ".xml",
               ".txt", ".mp4", ".webm", ".pdf"}
+# Attributes (on any tag) that can hold a URL -- dropdown/popup triggers and
+# menu items often hide links in data-* attributes, not just <a href>.
+URL_ATTRS = ("href", "src", "action", "poster", "background",
+             "data-url", "data-href", "data-src", "cite")
+ROUTE_RE = re.compile(r"""["'](/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]*)["']""")
+ABS_URL_RE = re.compile(r"""https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+""")
+CSS_URL_RE = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""")
 
 
 class LinkParser(HTMLParser):
-    """Collect href/src/srcset links + page <title> from a document."""
+    """Collect every URL-bearing attribute + <title> + <base> + script text."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links: list[str] = []
         self.title = ""
+        self.base_href = ""
+        self.texts: list[str] = []          # <script>/<style> bodies (JS routes live here)
         self._in_title = False
+        self._in_text = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "title":
             self._in_title = True
-        for key in ("href", "src"):
+        if tag in ("script", "style"):
+            self._in_text = True
+        if tag == "base" and a.get("href"):
+            self.base_href = a["href"]
+        for key in URL_ATTRS:
             if a.get(key):
                 self.links.append(a[key])
         if a.get("srcset"):
@@ -106,10 +138,14 @@ class LinkParser(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self._in_title = False
+        if tag in ("script", "style"):
+            self._in_text = False
 
     def handle_data(self, data):
         if self._in_title:
             self.title += data
+        elif self._in_text and len(data) > 2:
+            self.texts.append(data[:200_000])
 
 
 def is_allowed(url: str, extra_hosts: list[str]) -> bool:
@@ -127,11 +163,13 @@ def normalise(url: str, base: str) -> str | None:
     p = urllib.parse.urlparse(joined)
     if p.scheme not in ("http", "https"):
         return None
-    # Drop fragment; keep query only if it looks like a real page param.
     return urllib.parse.urlunparse((p.scheme, p.netloc, p.path, "", p.query, ""))
 
 
 def local_path_for(url: str, out: Path) -> Path:
+    """The ONE mapping used both for saving and for offline rewriting.
+    /dashboard, /dashboard/ and relative 'dashboard' all land on
+    <host>/dashboard/index.html; query strings get a stable suffix."""
     p = urllib.parse.urlparse(url)
     host = p.hostname or "streak.tech"
     path = urllib.parse.unquote(p.path or "/")
@@ -147,7 +185,6 @@ def local_path_for(url: str, out: Path) -> Path:
 
 
 def load_cookies(path: str | None, cookie_string: str | None) -> dict:
-    """Return {name: value}. Supports Netscape cookies.txt and raw strings."""
     cookies: dict[str, str] = {}
     if cookie_string:
         for part in cookie_string.split(";"):
@@ -162,7 +199,7 @@ def load_cookies(path: str | None, cookie_string: str | None) -> dict:
             fields = line.split("\t")
             if len(fields) >= 7:
                 cookies[fields[5]] = fields[6]
-            elif "=" in line:  # tolerate "a=b; c=d" files
+            elif "=" in line:
                 for part in line.split(";"):
                     if "=" in part:
                         k, v = part.split("=", 1)
@@ -179,77 +216,232 @@ def fetch(url: str, cookies: dict, timeout: float, ua: str):
         return resp.status, resp.headers.get_content_type() or "", resp.read()
 
 
-def rewrite_links(text: str, base_url: str, out: Path) -> str:
-    """Best-effort: point absolute streak.tech URLs at local mirror files."""
-    def repl(m):
-        raw = m.group(2)
-        abs_url = normalise(raw, base_url)
-        if not abs_url or not is_allowed(abs_url, []):
-            return m.group(0)
-        local = local_path_for(abs_url, out)
-        page_dir = local_path_for(base_url, out).parent
-        try:
-            rel = os.path.relpath(local, page_dir)
-        except ValueError:
-            return m.group(0)
-        return f'{m.group(1)}"{rel}"' if '"' in m.group(0) else m.group(0)
+def extract_links_from_text(text: str) -> list[str]:
+    """Links hidden in CSS url(), JS route strings and absolute URLs."""
+    found = [m.group(2) for m in CSS_URL_RE.finditer(text)]
+    found += ABS_URL_RE.findall(text)
+    found += ROUTE_RE.findall(text)
+    return found
 
-    return re.sub(r'((?:href|src)\s*=\s*")([^"]+)', repl, text, flags=re.I)
+
+def rewrite_links(text: str, base_url: str, out: Path, extra_hosts: list[str] | None = None) -> str:
+    """Rewrite every internal link to its local mirror file (offline-perfect).
+    Handles href/src/action/poster/data-* (single or double quotes), srcset,
+    CSS url()/@import, absolute/relative/protocol-relative URLs, and keeps
+    #fragments.  External (non-allowed) and mailto:/data:/# links untouched.
+    A <base> tag is dropped: rewritten links are already file-relative."""
+    extra_hosts = extra_hosts or []
+    text = re.sub(r"<base\b[^>]*>", "", text, flags=re.I)
+    page_local = local_path_for(base_url, out)
+
+    def to_rel(raw: str) -> str:
+        raw = raw.strip()
+        if not raw or raw.startswith("#") or raw.lower().startswith(SKIP_SCHEMES):
+            return raw
+        abs_url = normalise(raw, base_url)
+        if not abs_url or not is_allowed(abs_url, extra_hosts):
+            return raw
+        frag = urllib.parse.urlparse(urllib.parse.urljoin(base_url, raw)).fragment
+        local = local_path_for(abs_url, out)
+        try:
+            rel = os.path.relpath(local, page_local.parent)
+        except ValueError:
+            return raw
+        return rel + (f"#{frag}" if frag else "")
+
+    def attr_repl(m):
+        return f"{m.group(1)}{m.group(2)}{to_rel(m.group(3))}{m.group(2)}"
+
+    # srcset first (comma-separated candidates, URL is first token of each)
+    def srcset_repl(m):
+        prefix, quote, value = m.group(1), m.group(2), m.group(3)
+        parts = []
+        for cand in value.split(","):
+            cand = cand.strip()
+            if not cand:
+                continue
+            bits = cand.split(None, 1)
+            bits[0] = to_rel(bits[0])
+            parts.append(" ".join(bits))
+        return f"{prefix}{quote}{', '.join(parts)}{quote}"
+
+    text = re.sub(r"((?:srcset)\s*=\s*)([\"'])(.*?)\2", srcset_repl, text, flags=re.I | re.S)
+    text = re.sub(r"((?:href|src|action|poster|background|data-url|data-href|data-src|cite)\s*=\s*)([\"'])(.*?)\2",
+                  attr_repl, text, flags=re.I | re.S)
+    text = re.sub(r"url\(\s*(['\"]?)(.*?)\1\s*\)",
+                  lambda m: f"url({m.group(1)}{to_rel(m.group(2))}{m.group(1)})", text, flags=re.I)
+    text = re.sub(r"(@import\s+)([\"'])(.*?)\2",
+                  lambda m: f"{m.group(1)}{m.group(2)}{to_rel(m.group(3))}{m.group(2)}", text, flags=re.I)
+    return text
+
+
+def load_manifest(out: Path) -> dict[str, dict]:
+    fp = out / "manifest.json"
+    if not fp.exists():
+        return {}
+    try:
+        data = json.loads(fp.read_text())
+        items = data["pages"] if isinstance(data, dict) else data
+        return {e["url"]: e for e in items if e.get("url")}
+    except Exception:
+        return {}
+
+
+def save_manifest(out: Path, by_url: dict[str, dict]):
+    items = list(by_url.values())
+    (out / "manifest.json").write_text(json.dumps(
+        {"site": "streak.tech mirror", "pages": items}, indent=2, ensure_ascii=False))
+    fields = ["url", "depth", "discovered_from", "status", "content_type",
+              "bytes", "sha256", "title", "local_file", "error", "resumed_skip"]
+    with open(out / "manifest.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(items)
+
+
+class Renderer:
+    """Optional Playwright rendering: clicks dropdown/popup buttons so
+    JS-only menus appear in the DOM before links are collected/saved."""
+
+    def __init__(self, clicks: int):
+        self.clicks = clicks
+        self.ok = False
+        self._pw = self._browser = self._page = None
+        try:
+            from playwright.sync_api import sync_playwright  # optional dep
+            self._pw = sync_playwright().start()
+            self._browser = self._pw.chromium.launch()
+            self._page = self._browser.new_page()
+            self.ok = True
+        except Exception as e:
+            print(f"[render] Playwright not available ({e}); static crawl only. "
+                  f"Install with: pip install playwright && playwright install chromium")
+
+    def render(self, url: str, timeout_ms: int) -> str | None:
+        if not self.ok:
+            return None
+        try:
+            self._page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+            for sel in ("button[aria-haspopup='true']", "[data-dropdown]",
+                        ".dropdown-toggle", "nav button", "summary"):
+                for el in self._page.query_selector_all(sel)[: self.clicks]:
+                    try:
+                        el.hover(timeout=800); el.click(timeout=800)
+                    except Exception:
+                        pass
+            self._page.wait_for_timeout(400)
+            return self._page.content()
+        except Exception:
+            return None
+
+    def close(self):
+        try:
+            if self._browser: self._browser.close()
+            if self._pw: self._pw.stop()
+        except Exception:
+            pass
+
+
+def parse_page(text: str, url: str):
+    """Return (title, links_found, effective_base) for an HTML document."""
+    parser = LinkParser()
+    try:
+        parser.feed(text)
+    except Exception:
+        pass
+    base = urllib.parse.urljoin(url, parser.base_href) if parser.base_href else url
+    found = list(parser.links)
+    for t in parser.texts:  # routes defined in inline <script>
+        found += extract_links_from_text(t)
+    return " ".join(parser.title.split()), found, base
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Mirror streak.tech incl. logged-in dashboard.")
+    ap = argparse.ArgumentParser(description="Download streak.tech entirely (menus/dropdowns/popups/sub-pages), resume-friendly, offline-ready.")
+    ap.add_argument("start_url", nargs="?", help="Page 1 to start from, e.g. https://www.streak.tech/dashboard (you can re-run from here later to grab missed pages)")
     ap.add_argument("--out", default="mirror", help="output directory (default: mirror/)")
     ap.add_argument("--cookies", help="Netscape cookies.txt exported AFTER Login with Kite")
     ap.add_argument("--cookie-string", help="raw 'a=b; c=d' cookie string (alternative)")
-    ap.add_argument("--seed", action="append", default=[], help="extra seed URL (repeatable)")
-    ap.add_argument("--extra-host", action="append", default=[], help="extra allowed host (repeatable)")
+    ap.add_argument("--seed", action="append", default=[], help="extra start page (repeatable)")
+    ap.add_argument("--only-seed", action="store_true", help="crawl ONLY from start_url/--seed (ignore default seeds + seeds.txt)")
+    ap.add_argument("--extra-host", action="append", default=[], help="extra allowed host, e.g. 127.0.0.1 for tests (repeatable)")
     ap.add_argument("--max-depth", type=int, default=6)
     ap.add_argument("--max-pages", type=int, default=3000)
     ap.add_argument("--delay", type=float, default=0.2, help="seconds between requests")
     ap.add_argument("--timeout", type=float, default=30)
     ap.add_argument("--user-agent", default="Mozilla/5.0 (compatible; streak-archive/1.0)")
     ap.add_argument("--list-only", action="store_true", help="discover URLs, download nothing")
-    ap.add_argument("--rewrite", action="store_true", help="rewrite saved HTML/CSS links to local files")
+    ap.add_argument("--rewrite", action="store_true", help="rewrite saved HTML/CSS links to local files (offline mode)")
+    ap.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True,
+                    help="resume from existing mirror/manifest.json: skip downloaded pages, download only new/missing (default: on)")
+    ap.add_argument("--update", action="store_true", help="alias for --resume")
+    ap.add_argument("--force", action="store_true", help="re-download everything (ignore resume)")
+    ap.add_argument("--render", action="store_true", help="use Playwright (if installed) to click dropdowns/popups and save rendered DOM")
+    ap.add_argument("--render-clicks", type=int, default=10, help="max dropdown buttons clicked per page with --render")
     ap.add_argument("--no-seed-file", action="store_true", help="ignore archive/data/seeds.txt")
     args = ap.parse_args(argv)
+    if args.update:
+        args.resume = True
+    if args.force:
+        args.resume = False
 
     out = Path(args.out)
     cookies = load_cookies(args.cookies, args.cookie_string)
-    if cookies:
-        print(f"[login] replaying {len(cookies)} cookies (values never printed)")
-    else:
-        print("[login] no cookies supplied -- public pages only; dashboard will return the login wall")
+    print(f"[login] replaying {len(cookies)} cookies (values never printed)" if cookies else
+          "[login] no cookies supplied -- public pages only; dashboard will return the login wall")
 
-    seeds = list(DEFAULT_SEEDS) + list(args.seed)
-    if not args.no_seed_file and SEED_FILE.exists():
-        seeds += [ln.strip() for ln in SEED_FILE.read_text().splitlines()
-                  if ln.strip() and not ln.strip().startswith("#")]
+    seeds: list[str] = ([args.start_url] if args.start_url else []) + list(args.seed)
+    if not args.only_seed:
+        seeds += list(DEFAULT_SEEDS)
+        if not args.no_seed_file and SEED_FILE.exists():
+            seeds += [ln.strip() for ln in SEED_FILE.read_text().splitlines()
+                      if ln.strip() and not ln.strip().startswith("#")]
+    if not seeds:
+        ap.error("no start URL: pass a positional START_URL or --seed")
+
+    # ---- resume state ----
+    previous = load_manifest(out) if (args.resume and not args.list_only) else {}
+    done_urls = {u for u, e in previous.items()
+                 if e.get("status") == 200 and e.get("local_file") and (out / e["local_file"]).exists()}
+    if previous:
+        print(f"[resume] previous manifest: {len(previous)} URLs, {len(done_urls)} files present "
+              f"(start pages are re-fetched, everything else is skipped unless missing)")
 
     queue: deque[tuple[str, int, str]] = deque()
     seen: dict[str, dict] = {}
+    seed_set: set[str] = set()
 
     def enqueue(url, depth, src, base=None):
         u = normalise(url, base or url)
         if u and u not in seen and is_allowed(u, args.extra_host):
             seen[u] = {"url": u, "depth": depth, "discovered_from": src}
             queue.append((u, depth, src))
+            return u
+        return None
 
     for s in seeds:
-        enqueue(s, 0, "seed")
+        u = enqueue(s, 0, "seed")
+        if u:
+            seed_set.add(u)
 
-    # robots.txt + sitemap.xml for each seed host (extra menu/page discovery)
     if not args.list_only:
         out.mkdir(parents=True, exist_ok=True)
-    for host in sorted({urllib.parse.urlparse(s).netloc for s in seeds}):
+
+    # robots.txt + sitemap.xml per seed host (same scheme as the seed)
+    host_scheme = {}
+    for s in seeds:
+        p = urllib.parse.urlparse(s)
+        if p.netloc:
+            host_scheme[p.netloc] = p.scheme or "https"
+    for netloc, scheme in sorted(host_scheme.items()):
         for suffix in ("robots.txt", "sitemap.xml"):
-            u = f"https://{host}/{suffix}"
-            if u in seen:
+            u = f"{scheme}://{netloc}/{suffix}"
+            if u in seen or u in done_urls:
                 continue
             try:
-                status, ctype, body = fetch(u, cookies, args.timeout, args.user_agent)
+                status, _ct, body = fetch(u, cookies, args.timeout, args.user_agent)
                 if status == 200:
-                    enqueue(u, 0, f"{host}/{suffix}")
+                    enqueue(u, 0, f"{netloc}/{suffix}")
                     text = body.decode("utf-8", "ignore")
                     for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", text):
                         enqueue(html.unescape(loc), 1, u)
@@ -259,75 +451,123 @@ def main(argv=None) -> int:
             except Exception:
                 pass
 
-    manifest = []
+    renderer = Renderer(args.render_clicks) if args.render else None
+    by_url: dict[str, dict] = dict(previous) if args.resume else {}
+    stats = {"downloaded": 0, "resumed_skip": 0, "failed": 0, "listed": 0}
     count = 0
-    while queue and count < args.max_pages:
-        url, depth, src = queue.popleft()
-        count += 1
-        print(f"[{count}] depth={depth} {url}")
-        entry = {"url": url, "depth": depth, "discovered_from": src,
-                 "status": None, "content_type": "", "bytes": 0,
-                 "sha256": "", "title": "", "local_file": "", "error": ""}
-        try:
-            status, ctype, body = fetch(url, cookies, args.timeout, args.user_agent)
-        except urllib.error.HTTPError as e:
-            entry.update(status=e.code, error=str(e))
-            manifest.append(entry)
-            continue
-        except Exception as e:  # URLError, timeout, SSL...
-            entry.update(error=f"{type(e).__name__}: {e}")
-            manifest.append(entry)
-            continue
+    try:
+        while queue and count < args.max_pages:
+            url, depth, src = queue.popleft()
+            count += 1
+            print(f"[{count}] depth={depth} {url}")
+            entry = {"url": url, "depth": depth, "discovered_from": src,
+                     "status": None, "content_type": "", "bytes": 0,
+                     "sha256": "", "title": "", "local_file": "", "error": "",
+                     "resumed_skip": False}
+            is_seed = url in seed_set
+            ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
 
-        entry.update(status=status, content_type=ctype, bytes=len(body),
-                     sha256=hashlib.sha256(body).hexdigest())
+            # ---- resume: reuse local file, re-scan it for (new) links ----
+            if args.resume and not args.list_only and not is_seed and url in done_urls:
+                prev = previous[url]
+                local = out / prev["local_file"]
+                entry.update(prev)
+                entry["resumed_skip"] = True
+                stats["resumed_skip"] += 1
+                text = local.read_text(errors="ignore") if ext in ("", ".html", ".htm", ".css", ".js", ".xml", ".txt") or "html" in (prev.get("content_type") or "") else ""
+                if text:
+                    _t, found, base = parse_page(text, url) if ("html" in (prev.get("content_type") or "") or ext in ("", ".html")) else ("", extract_links_from_text(text), url)
+                    if depth < args.max_depth:
+                        for link in found:
+                            enqueue(link, depth + 1, url, base=base)
+                    if args.rewrite and (ext == ".css" or "html" in (prev.get("content_type") or "") or ext in ("", ".html")):
+                        rewritten = rewrite_links(text, url, out, args.extra_host)
+                        if rewritten != text:
+                            local.write_text(rewritten, encoding="utf-8")
+                by_url[url] = entry
+                continue
 
-        ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
-        is_html = "html" in ctype or ext in ("", ".html", ".htm")
-        text = body.decode("utf-8", "ignore") if (is_html or ext in ASSET_EXTS | {".css", ".js"}) else ""
+            # ---- fetch (start pages always re-fetched, so new menu items appear) ----
+            try:
+                status, ctype, body = fetch(url, cookies, args.timeout, args.user_agent)
+            except urllib.error.HTTPError as e:
+                entry.update(status=e.code, error=str(e))
+                stats["failed"] += 1
+                by_url[url] = entry
+                continue
+            except Exception as e:
+                # offline / server down on a re-run: fall back to the saved copy
+                if args.resume and url in done_urls:
+                    prev = previous[url]
+                    entry.update(prev); entry["resumed_skip"] = True
+                    stats["resumed_skip"] += 1
+                    by_url[url] = entry
+                    continue
+                entry.update(error=f"{type(e).__name__}: {e}")
+                stats["failed"] += 1
+                by_url[url] = entry
+                continue
 
-        if text and (is_html or ext == ".css"):
-            parser = LinkParser()
-            if is_html:
-                try:
-                    parser.feed(text)
-                except Exception:
-                    pass
-                entry["title"] = " ".join(parser.title.split())
-            found = list(parser.links)
-            found += re.findall(r"url\(\s*['\"]?([^)'\"]+)['\"]?\s*\)", text)
-            # SPA bundles: route strings like "/dashboard", "/scalper" in JS
-            found += re.findall(r'["\'](/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]*)["\']', text)
-            if depth < args.max_depth:
-                for link in found:
-                    enqueue(link, depth + 1, url, base=url)
+            entry.update(status=status, content_type=ctype, bytes=len(body),
+                         sha256=hashlib.sha256(body).hexdigest())
+            is_html = "html" in ctype or ext in ("", ".html", ".htm")
+            text = body.decode("utf-8", "ignore") if (is_html or ext in ASSET_EXTS) else ""
 
-        if not args.list_only:
-            dest = local_path_for(url, out)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            data = body
-            if args.rewrite and text and (is_html or ext == ".css"):
-                data = rewrite_links(text, url, out).encode("utf-8")
-            dest.write_bytes(data)
-            entry["local_file"] = str(dest.relative_to(out))
-        manifest.append(entry)
-        if args.delay:
-            time.sleep(args.delay)
+            if renderer and is_html:
+                rendered = renderer.render(url, int(args.timeout * 1000))
+                if rendered:
+                    text = rendered
+                    body = rendered.encode("utf-8")
+                    entry["bytes"] = len(body)
+                    entry["sha256"] = hashlib.sha256(body).hexdigest()
+
+            # ---- discover links: menus, dropdowns, popups, CSS, JS bundles ----
+            if text:
+                if is_html:
+                    title, found, base = parse_page(text, url)
+                    entry["title"] = title
+                elif ext == ".css":
+                    found, base = extract_links_from_text(text), url
+                elif ext == ".js":
+                    found, base = extract_links_from_text(text), url
+                elif ext in (".xml", ".txt"):
+                    found = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", text) + ABS_URL_RE.findall(text)
+                    base = url
+                else:
+                    found, base = [], url
+                if depth < args.max_depth:
+                    for link in found:
+                        enqueue(link, depth + 1, url, base=base)
+
+            if args.list_only:
+                stats["listed"] += 1
+                by_url[url] = entry
+            else:
+                dest = local_path_for(url, out)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                data = body
+                if args.rewrite and text and (is_html or ext == ".css"):
+                    data = rewrite_links(text, url, out, args.extra_host).encode("utf-8")
+                dest.write_bytes(data)
+                entry["local_file"] = str(dest.relative_to(out))
+                stats["downloaded"] += 1
+                by_url[url] = entry
+            if args.delay:
+                time.sleep(args.delay)
+    finally:
+        if renderer:
+            renderer.close()
 
     if not args.list_only:
-        (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        with open(out / "manifest.csv", "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(manifest[0].keys()) if manifest else
-                               ["url", "status", "local_file", "error"])
-            w.writeheader()
-            w.writerows(manifest)
-    print(f"\nDone. {len(manifest)} URLs processed, "
-          f"{sum(1 for m in manifest if m['status'] == 200)} OK, "
-          f"{sum(1 for m in manifest if m['error'])} errors.")
-    print(f"Manifest: {out}/manifest.json  (open {out}/<host>/... in a browser)")
+        save_manifest(out, by_url)
+    print(f"\nDone. This run: {stats['downloaded']} downloaded, {stats['resumed_skip']} skipped (already had them), "
+          f"{stats['failed']} failed{', '+str(stats['listed'])+' listed' if args.list_only else ''}. "
+          f"Mirror now holds {len(by_url)} URLs.")
+    print(f"Manifest: {out}/manifest.json")
+    print(f"Offline:  python3 tools/offline_server.py --out {out} --host www.streak.tech   then open http://localhost:8000/")
+    print(f"Check:    python3 tools/check_offline.py {out}")
     if not cookies:
-        print("TIP: re-run with --cookies cookies.txt (after Login with Kite) "
-              "to capture /dashboard and the whole logged-in app.")
+        print("TIP: re-run with --cookies cookies.txt (after Login with Kite) to capture /dashboard and the logged-in app.")
     return 0
 
 

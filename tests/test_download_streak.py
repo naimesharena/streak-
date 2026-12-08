@@ -85,3 +85,145 @@ class TestCrawlLocalhost(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRewrite(unittest.TestCase):
+    def test_rewrite_all_kinds(self):
+        out = Path("/tmp/mirrorx")
+        html_text = (
+            '<base href="https://www.streak.tech/">'
+            '<a href="https://www.streak.tech/dashboard">abs</a>'
+            "<a href='/strategies'>single-quote extensionless</a>"
+            '<a href="sub/page.html#sec">relative+frag</a>'
+            '<img srcset="https://www.streak.tech/a.png 1x, /b.png 2x">'
+            '<a href="https://apps.apple.com/x">external stays</a>'
+            '<a href="mailto:support@streak.tech">mail stays</a>'
+            '<div data-url="/popup/menu">popup</div>'
+        )
+        r = ds.rewrite_links(html_text, "https://www.streak.tech/index.html", out)
+        self.assertNotIn("<base", r)
+        self.assertIn('href="dashboard/index.html"', r)
+        self.assertIn("href='strategies/index.html'", r)
+        self.assertIn('href="sub/page.html#sec"', r)
+        self.assertIn("a.png", r); self.assertIn("b.png", r)
+        self.assertIn('https://apps.apple.com/x', r)
+        self.assertIn('mailto:support@streak.tech', r)
+        self.assertIn('data-url="popup/menu/index.html"', r)
+        css = ds.rewrite_links('@import "/x.css"; .a{background:url(/img/bg.png)}',
+                               "https://www.streak.tech/dashboard/index.html", out)
+        self.assertIn("../x.css", css); self.assertIn("../img/bg.png", css)
+
+
+def _fixture_site(root: Path):
+    (root / "dashboard").mkdir(parents=True, exist_ok=True)
+    (root / "sub").mkdir(parents=True, exist_ok=True)
+    (root / "index.html").write_text(
+        '<html><head><title>Page1</title>'
+        '<link href="/style.css" rel="stylesheet">'
+        '<script src="/app.js"></script></head><body>'
+        '<nav><button aria-haspopup="true">Menu</button>'
+        '<div class="dropdown" style="display:none">'
+        '<a href="/dashboard/">Dashboard</a>'
+        '<a href="sub/page.html">Sub page</a></div>'
+        '<div class="popup" data-url="/popup-only">Popup</div></nav>'
+        '<img src="/logo.png"></body></html>')
+    (root / "dashboard" / "index.html").write_text(
+        '<html><head><title>Dash</title></head><body>'
+        '<a href="/sub/page.html">Scanner</a>'
+        '<a href="../index.html">Home</a></body></html>')
+    (root / "sub" / "page.html").write_text(
+        '<html><head><title>Sub</title></head><body>'
+        '<a href="/dashboard/">Dash</a></body></html>')
+    (root / "popup-only" ).mkdir(exist_ok=True)
+    (root / "popup-only" / "index.html").write_text(
+        '<html><head><title>Popup page</title></head><body>popup</body></html>')
+    (root / "style.css").write_text("body{background:url(/logo.png)}")
+    (root / "app.js").write_text('const routes=["/dashboard/","/sub/page.html"];')
+    (root / "logo.png").write_bytes(b"PNG")
+
+
+class TestResumeAndOffline(unittest.TestCase):
+    def _run_crawl(self, port, out):
+        old = ds.DEFAULT_SEEDS
+        ds.DEFAULT_SEEDS = []
+        try:
+            return ds.main([f"http://127.0.0.1:{port}/", "--only-seed",
+                            "--out", str(out), "--rewrite",
+                            "--extra-host", "127.0.0.1",
+                            "--max-depth", "4", "--delay", "0", "--timeout", "5",
+                            "--no-seed-file"])
+        finally:
+            ds.DEFAULT_SEEDS = old
+
+    def test_dropdown_popup_js_and_resume_missed_page(self):
+        import time as _time
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import check_offline
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "site"; root.mkdir()
+            _fixture_site(root)
+            handler = partial(SimpleHTTPRequestHandler, directory=str(root))
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                out = Path(tmp) / "mirror"
+                self.assertEqual(self._run_crawl(port, out), 0)
+                host = out / "127.0.0.1"
+                self.assertTrue((host / "dashboard" / "index.html").exists())
+                self.assertTrue((host / "popup-only" / "index.html").exists(),
+                                "popup data-url page must be crawled")
+                self.assertTrue((host / "sub" / "page.html").exists())
+                idx = (host / "index.html").read_text()
+                self.assertNotIn("http://127.0.0.1", idx.split("</nav>")[0],
+                                 "menu links must be rewritten offline")
+                self.assertEqual(check_offline.check(out), [])
+
+                # --- user later remembers a missed function on page 1 ---
+                (root / "forgotten").mkdir(exist_ok=True)
+                (root / "forgotten" / "index.html").write_text(
+                    '<html><head><title>Forgotten</title></head><body>new</body></html>')
+                p = root / "index.html"
+                p.write_text(p.read_text().replace(
+                    "</nav>", '<a href="/forgotten/">Forgotten function</a></nav>'))
+                sub_file = host / "sub" / "page.html"
+                mtime_before = sub_file.stat().st_mtime
+                _time.sleep(0.02)
+                self.assertEqual(self._run_crawl(port, out), 0)  # resume, from page 1 again
+                self.assertTrue((host / "forgotten" / "index.html").exists(),
+                                "resume from page 1 must grab the missed page")
+                self.assertEqual(sub_file.stat().st_mtime, mtime_before,
+                                 "already-downloaded pages must not be re-downloaded on resume")
+                self.assertEqual(check_offline.check(out), [])
+            finally:
+                server.shutdown()
+
+    def test_offline_server_spa_fallback(self):
+        import urllib.request, urllib.error
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "site"; root.mkdir()
+            _fixture_site(root)
+            handler = partial(SimpleHTTPRequestHandler, directory=str(root))
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                out = Path(tmp) / "mirror"
+                self.assertEqual(self._run_crawl(port, out), 0)
+            finally:
+                srv.shutdown()
+            off = offline_server.build_server(out, "127.0.0.1", "127.0.0.1", 0)
+            oport = off.server_address[1]
+            threading.Thread(target=off.serve_forever, daemon=True).start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{oport}/dashboard/", timeout=5) as r:
+                    self.assertEqual(r.status, 200); self.assertIn("Dash", r.read().decode())
+                with urllib.request.urlopen(f"http://127.0.0.1:{oport}/dashboard/strategies", timeout=5) as r:
+                    self.assertEqual(r.status, 200)  # SPA fallback like online
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(f"http://127.0.0.1:{oport}/missing.png", timeout=5)
+                self.assertEqual(cm.exception.code, 404)
+            finally:
+                off.shutdown()

@@ -77,6 +77,30 @@ condition, timeframe, instrument and SL/TP setting. SPA data screens
 load via APIs after login, so the mirror captures their HTML/JS shells —
 your condition lists are the irreplaceable data.
 
+## 📥 Download it yourself + run 100% offline (menus, popups, resume)
+
+Full simple guide: [`OFFLINE.md`](OFFLINE.md). In short:
+
+```bash
+# Start from Page 1, crawl menus/dropdowns/popups/sub-pages recursively:
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --out mirror --cookies cookies.txt --rewrite --max-depth 8
+# Forgot something on Page 1 later? Re-run the SAME command:
+# resume is on by default — only new/missing pages are downloaded.
+# Optional (menus that appear only on click): add --render (Playwright).
+
+# Prove every link works offline, then run offline like online:
+python3 tools/check_offline.py mirror
+python3 tools/offline_server.py --out mirror --host www.streak.tech  # http://localhost:8000/
+```
+
+New/changed in the downloader: positional start page (`START_URL`) +
+`--only-seed`, resume/incremental by default (`--force` to redo all),
+JS-bundle & `data-*` popup-link discovery, `--render` browser mode for
+click-only dropdowns, complete offline rewriting (HTML/CSS/srcset/
+fragments), plus `tools/offline_server.py` (SPA fallback) and
+`tools/check_offline.py` (link proof). Tests: 8 passing.
+
 ## 🌐 What was captured, and how
 
 Crawled 2026-12-08 from `www.streak.tech` and `help.streak.tech`
