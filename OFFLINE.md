@@ -1,5 +1,7 @@
 # How to download the full website and run it 100% offline
 
+> 📘 Full beginner guide (install, login, cookies, troubleshooting): [`GUIDE.md`](GUIDE.md)
+
 Simple idea: **Page 1 → Menus / Dropdowns / Popups → Sub-pages → Pages
 inside those pages → …** The tool clicks through everything like a
 visitor, saves every page, then rewrites every link to the saved files

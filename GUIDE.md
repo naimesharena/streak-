@@ -1,0 +1,368 @@
+# 📘 Complete Guide — How to Use the streak.tech Downloader
+
+**Goal:** Download the **entire streak.tech website** — Page 1, all menus,
+dropdowns, popups, sub-pages and pages inside pages, including the
+**logged-in dashboard** and its **JavaScript** — and then run it
+**100% offline**, working like online.
+
+> ⏰ **Do this before 10 December 2026, 4:00 PM IST.** After that Streak
+> shuts down, login stops, and all user data is permanently deleted.
+
+---
+
+## 0. Quick start (copy-paste)
+
+```bash
+# 1) Log in with Kite in your browser, export cookies → cookies.txt (Step 3)
+# 2) Download everything (public + logged-in dashboard + JS), offline-ready:
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --out mirror --cookies cookies.txt --rewrite --max-depth 8
+
+# 3) Check every link works offline:
+python3 tools/check_offline.py mirror
+
+# 4) Run the website offline:
+python3 tools/offline_server.py --out mirror --host www.streak.tech
+#    → open http://localhost:8000/
+```
+
+Everything else in this guide explains each step, options, and fixes.
+
+---
+
+## 1. What you need
+
+| Requirement | Details |
+|---|---|
+| Computer | Windows, Mac or Linux |
+| Internet | Required **only while downloading** (Step 4). Offline use needs none |
+| Python 3.9+ | Check: `python3 --version` (Windows: `py --version`) |
+| Browser | Chrome / Edge / Firefox — for Kite login + cookie export |
+| Disk space | A few hundred MB is plenty for the website files |
+| Optional | Playwright — only for `--render` (Step 5), auto-downloads a browser |
+
+**Check Python:**
+```bash
+python3 --version        # Mac/Linux  → Python 3.11.x (example)
+py --version             # Windows    → Python 3.11.x (example)
+```
+If “not found”: install from <https://www.python.org/downloads/> →
+on Windows tick **“Add python.exe to PATH”** during setup, then reopen
+the terminal.
+
+**Get the code** (this repo):
+```bash
+git clone https://github.com/naimesharena/streak-.git
+cd streak-
+```
+(no `git`? Download the repo ZIP from GitHub and unzip it instead.)
+
+Open a terminal in the repo folder:
+- **Windows:** open the folder → address bar type `cmd` → Enter
+- **Mac:** right-click folder → *New Terminal Here* (or Terminal app + `cd`)
+- **Linux:** right-click → *Open in Terminal*
+
+All commands below run from that folder (`streak-`).
+
+---
+
+## 2. Step 1 — Log in to Streak (your own account)
+
+1. Open <https://www.streak.tech/> in your browser.
+2. Click **Login / Login with Kite**.
+3. You go to the **Kite (Zerodha)** login page — enter your Kite ID,
+   password, PIN/2FA **there only**. Streak has no separate password.
+4. You return logged-in to `https://www.streak.tech/dashboard`.
+   Confirm you can see your dashboard/profile before continuing.
+
+> 🔐 **Safety (very important)**
+> - Never type your Kite password/PIN anywhere except Kite’s own page.
+> - Never share your password, PIN, or `cookies.txt` with anyone —
+>   cookies act like a logged-in key. This repo’s `.gitignore` already
+>   blocks `cookies.txt` and `mirror/` from Git; still, never upload them.
+> - Kite sessions expire (often daily) — do Steps 3+4 **the same day**,
+>   ideally right after logging in. If download shows the login wall,
+>   re-login and re-export cookies (Step 3).
+
+---
+
+## 3. Step 2 — Export your login cookies → `cookies.txt`
+
+The tool replays your browser session from `cookies.txt`, so it can
+download `/dashboard` and everything inside. Two methods — use Method A
+if you can (easiest):
+
+### Method A — Browser extension (recommended)
+1. Install a **“Get cookies.txt LOCALLY”**-type extension from your
+   browser’s extension store (Chrome/Edge/Firefox all have one).
+2. While logged in to streak.tech, click the extension → **Export**
+   (Netscape `cookies.txt` format).
+3. Save the file as **`cookies.txt`** inside the `streak-` folder.
+
+### Method B — DevTools (no extension)
+1. While logged in, press **F12** → **Network** tab → reload the page.
+2. Click any request to `www.streak.tech` (e.g. the document request).
+3. In **Request Headers** find the line starting `Cookie:` and copy
+   everything after `Cookie: `.
+4. Create a file named `cookies.txt` in the `streak-` folder containing
+   **one line** like:
+   ```
+   name1=value1; name2=value2; session=xxxx
+   ```
+   (The tool accepts both this raw format and Netscape format.)
+
+**Test your cookies file (optional):**
+```bash
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --only-seed --list-only --cookies cookies.txt --out mirror
+```
+If the dashboard content is discovered (not just the marketing page),
+your session works. (You can also just proceed to Step 4.)
+
+---
+
+## 4. Step 3 — Download the entire website
+
+### 4.1 Full download (recommended — public + dashboard + JS + offline links)
+
+```bash
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --out mirror --cookies cookies.txt --rewrite --max-depth 8
+```
+
+Windows alternative if `python3` fails: replace `python3` with `py`.
+
+**What happens:** starting at Page 1 (`/dashboard`), it follows every
+link like a visitor — nav bars, **dropdown menus, popup menus**, footers,
+hidden `data-url` popup links, links inside **JS files**, CSS images —
+into sub-pages and pages inside those pages, saving everything to:
+
+```
+mirror/
+  www.streak.tech/…        ← homepage, dashboard, all pages (+ index.html per route)
+  beta.streak.tech/…       ← beta app, if linked
+  help.streak.tech/…       ← help centre articles
+  manifest.json / .csv     ← every URL, file, status, size, hash
+```
+
+It prints progress `[1] depth=0 <url>`, `[2] depth=1 <url>` …
+(depth = how many clicks from Page 1).
+
+### 4.2 Public-only download (no login)
+
+```bash
+python3 tools/download_streak.py https://www.streak.tech/ --out mirror --rewrite
+```
+You’ll get the homepage/legal/help pages, but `/dashboard` will be the
+login wall. Use 4.1 for the full site.
+
+### 4.3 Only one section (start from a specific page)
+
+```bash
+# Only crawl from this page (ignore all default start pages):
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --only-seed --out mirror --cookies cookies.txt --rewrite
+```
+
+### 4.4 Shortcut (Mac/Linux)
+```bash
+./tools/download_streak.sh https://www.streak.tech/dashboard cookies.txt
+```
+
+### Options explained
+
+| Option | Meaning | Default |
+|---|---|---|
+| `START_URL` (positional) | Page 1 to start from | — |
+| `--seed URL` | Extra start page (repeatable) | — |
+| `--only-seed` | Crawl *only* from your start page(s) | off |
+| `--out mirror` | Folder to save into | `mirror` |
+| `--cookies cookies.txt` | Your logged-in session (Step 3) | none |
+| `--cookie-string "a=b;…"` | Cookies inline instead of a file | — |
+| `--rewrite` | Rewrite links to local files → **offline mode** | off* |
+| `--max-depth 8` | How many clicks deep from Page 1 (pages inside pages…) | 6 |
+| `--max-pages 5000` | Safety cap on number of URLs | 3000 |
+| `--delay 0.2` | Seconds between requests (be polite/slow down) | 0.2 |
+| `--resume` / `--no-resume` | Resume from previous download (see Step 6) | **on** |
+| `--force` | Ignore resume, download everything again | off |
+| `--list-only` | Only discover/list URLs, download nothing | off |
+| `--render` | Browser mode: click dropdowns/popups, capture JS (Step 5) | off |
+| `--no-seed-file` | Don’t preload `archive/data/seeds.txt` (142 known URLs) | off |
+
+\* Always use `--rewrite` if you want offline use. If you forgot it,
+just re-run with `--rewrite` — resume rewrites saved files in place.
+
+---
+
+## 5. Step 4 (optional but recommended for JS apps) — `--render` mode
+
+Some menus/popups and JS chunks appear **only after a click or login
+rendering**. Normal mode already downloads all `<script>` files and
+JS-bundle asset paths (including lazy chunks). `--render` goes further:
+it opens each page in a real browser, clicks dropdown/popup buttons,
+and saves **every JS/CSS/JSON file the browser loads**.
+
+One-time install:
+```bash
+pip install playwright
+playwright install chromium
+```
+(Windows: `py -m pip install playwright` then `py -m playwright install chromium`.)
+
+Then add `--render` to your download command:
+```bash
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --out mirror --cookies cookies.txt --rewrite --render --max-depth 8
+```
+Without Playwright the tool prints a hint and continues normally — no
+harm. `--render-clicks N` limits buttons clicked per page (default 10).
+
+---
+
+## 6. Step 5 — “I forgot a page/function!” → resume (download only the missed part)
+
+Example: you downloaded yesterday, but today you remember a function
+that’s on Page 1 / in a menu you didn’t capture. **Just run the same
+command again from Page 1:**
+
+```bash
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --out mirror --cookies cookies.txt --rewrite --max-depth 8
+```
+
+- Page 1 (and any `--seed` page) is **re-fetched** → new menu items found
+- Everything already downloaded is **skipped** (files untouched)
+- Only **new / missing** pages are downloaded
+- Summary line tells you: `X downloaded, Y skipped (already had them), Z failed`
+- Manifest merges old + new, so nothing is lost
+
+Useful variants:
+```bash
+# Start again from a specific page you forgot:
+python3 tools/download_streak.py https://www.streak.tech/dashboard/scalper \
+    --out mirror --cookies cookies.txt --rewrite
+
+# Redo everything from zero:
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+    --out mirror --cookies cookies.txt --rewrite --force
+```
+
+> Cookies expired since last time? Re-login (Step 2) and re-export
+> `cookies.txt` (Step 3) before resuming.
+
+---
+
+## 7. Step 6 — Test offline (same working as online)
+
+### 7.1 Check every link
+```bash
+python3 tools/check_offline.py mirror
+```
+- `✓ OK — every internal link … resolves offline.` → perfect, continue.
+- `✗ N problem(s)` → it lists `BROKEN link:` (file missing — re-run
+  Step 4/6 with higher `--max-depth`, or `--force` for that section) or
+  `ONLINE link not rewritten` (re-run with `--rewrite`; resume fixes
+  saved files without re-downloading).
+
+### 7.2 Run the website offline
+```bash
+python3 tools/offline_server.py --out mirror --host www.streak.tech
+```
+Open **http://localhost:8000/** — that’s Page 1, like online.
+Try: menus/dropdowns/popups, `/dashboard/`, sub-pages, JS navigation.
+SPA routes without files (e.g. `/dashboard/strategies`) fall back to the
+app’s `index.html`, like the real server. Stop with **Ctrl+C**.
+
+Tips:
+- Always test via this server, **not** by double-clicking HTML files —
+  browsers block JS modules from `file://` pages.
+- Port busy? Use `--port 8080` (then open http://localhost:8080/).
+- Other hosts: omit `--host` to browse all hosts under `/<host>/…`.
+
+### 7.3 Pre-shutdown checklist
+- [ ] `check_offline.py` → ✓ OK
+- [ ] Offline: Page 1 loads, every dropdown/popup opens its pages
+- [ ] Offline: dashboard pages + JS navigation work
+- [ ] `mirror/manifest.json` reviewed (search for `error` / non-200)
+- [ ] Personal backup done (Step 8)
+- [ ] `cookies.txt` deleted from the folder
+
+---
+
+## 8. Step 7 — Back up YOUR personal data (do this too!)
+
+The mirror captures the website/app shells. Your **private data**
+inside (your strategy conditions, scanner setups, watchlists) loads
+from the server — so while logged in, also:
+
+1. Open each saved strategy/scanner → **screenshot** + copy every
+   condition (indicator, comparator, values, timeframe, instruments,
+   SL/TP/TSL, execution settings). Or browser: *Save page as →
+   Webpage, Complete*.
+2. Do the same for watchlists, holdings, orders/positions.
+3. Keep a spreadsheet: `Name | Entry | Exit | Timeframe | Instruments | SL/TP`.
+
+After 10 Dec 2026, 4 PM this data is permanently deleted by Streak.
+
+---
+
+## 9. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `python3: command not found` | Install Python (Step 1); Windows try `py` instead of `python3` |
+| Download shows only login page / marketing homepage | Cookies missing/expired → re-login + re-export (Steps 2–3), same day; check you used `--cookies cookies.txt` |
+| Many `failed` / timeout errors | Check internet; increase `--timeout 60`; slow down with `--delay 0.5`; re-run (resume retries missing) |
+| A page/menu is missing | Increase depth: `--max-depth 10`; add `--render`; start from that page with `--seed <url>`; check `manifest.json` → `discovered_from` |
+| `--render` says Playwright not available | `pip install playwright && playwright install chromium` (optional — static mode still works) |
+| Offline JS/menus don’t run | Serve via `offline_server.py` (not `file://`); ensure you used `--rewrite`; run `check_offline.py` |
+| `ONLINE link not rewritten` in checker | Re-run Step 4 command with `--rewrite` (resume rewrites in place) |
+| Port 8000 already in use | `python3 tools/offline_server.py --out mirror --host www.streak.tech --port 8080` |
+| Cookies expired mid-download | Re-login, re-export, re-run same command (resume continues) |
+| Want to start completely fresh | Delete `mirror/` folder, or add `--force` |
+
+**Reading the manifest** (`mirror/manifest.json`): each entry has
+`url`, `local_file`, `status` (200 = OK), `title`, `bytes`, `sha256`,
+`discovered_from` (which page linked to it), `resumed_skip` (true =
+reused from earlier run). Filter for `"error"` non-empty or
+`status` ≠ 200 to find problems.
+
+---
+
+## 10. Safety & housekeeping
+
+- 🔐 `cookies.txt` = login key. Keep it private, delete after downloading.
+  Never commit/push `cookies.txt` or `mirror/` (already in `.gitignore` —
+  still check `git status` before any push).
+- Never share Kite password/PIN/cookies with any person or website,
+  including anyone offering to “download it for you”.
+- Download politely: keep `--delay` ≥ 0.2.
+- Deadline is hard: **10 Dec 2026, 4:00 PM IST**. Finish Steps 2–8 before then.
+
+---
+
+## 11. Command cheat sheet
+
+```bash
+# Full download (login + JS + offline), start at dashboard:
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+  --out mirror --cookies cookies.txt --rewrite --max-depth 8 [--render]
+
+# Public only:
+python3 tools/download_streak.py https://www.streak.tech/ --out mirror --rewrite
+
+# Forgot a page? Resume from Page 1 (same command again — only new pages):
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+  --out mirror --cookies cookies.txt --rewrite
+
+# List all menu/submenu URLs without downloading:
+python3 tools/download_streak.py https://www.streak.tech/dashboard \
+  --only-seed --list-only --cookies cookies.txt
+
+# Verify offline links, then run offline:
+python3 tools/check_offline.py mirror
+python3 tools/offline_server.py --out mirror --host www.streak.tech   # http://localhost:8000/
+```
+
+Related docs: [`OFFLINE.md`](OFFLINE.md) ·
+[`LOGIN_AND_YOUR_DATA.md`](LOGIN_AND_YOUR_DATA.md) · [`README.md`](README.md)

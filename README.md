@@ -7,6 +7,10 @@
 > [`archive/notice.html`](archive/notice.html) (original:
 > <https://www.streak.tech/notice>, notice dated 19 Nov 2026).
 
+> 📘 **New here? Start with the complete step-by-step guide: [`GUIDE.md`](GUIDE.md)**
+> (install → Kite login → cookie export → download → resume missed pages →
+> JavaScript/`--render` → offline test → troubleshooting).
+
 This repo contains **(1)** a browsable offline archive of the entire public
 streak.tech website — every page in every menu / submenu / dropdown — and
 **(2)** a one-command downloader that captures the **login-gated dashboard**
