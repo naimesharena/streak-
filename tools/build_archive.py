@@ -384,7 +384,7 @@ write("sitemap.html", layout("Sitemap & Manifest", f"""
 <script>document.getElementById('archive-search').addEventListener('input',function(){{var q=this.value.toLowerCase();document.querySelectorAll('tbody tr').forEach(function(r){{r.style.display=r.textContent.toLowerCase().indexOf(q)===-1?'none':''}})}}</script>
 """))
 reg("(index)", "sitemap.html", "Sitemap", "index")
-(OUT/"manifest.json").write_text(json.dumps({"site":"streak.tech","captured":FETCHED,"shutdown":"2026-12-10T16:00:00+05:30","pages":manifest}, indent=2, ensure_ascii=False))
-(OUT/"data"/"faq-index.json").write_text(json.dumps([{"question":t,"original_url":f"https://help.streak.tech/{i}"} for t,i in FAQ], indent=2, ensure_ascii=False))
+(OUT/"manifest.json").write_text(json.dumps({"site":"streak.tech","captured":FETCHED,"shutdown":"2026-12-10T16:00:00+05:30","pages":manifest}, indent=2, ensure_ascii=False), encoding="utf-8")
+(OUT/"data"/"faq-index.json").write_text(json.dumps([{"question":t,"original_url":f"https://help.streak.tech/{i}"} for t,i in FAQ], indent=2, ensure_ascii=False), encoding="utf-8")
 print(f"Built {len(manifest)} archived pages in {OUT}")
 for m in manifest: print(" ", m["archive_file"], "<-", m["original_url"])

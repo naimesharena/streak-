@@ -362,3 +362,26 @@ class TestLoginSaveAndToken(unittest.TestCase):
         self.assertFalse(ls.looks_logged_in("https://www.streak.tech/", c))
         self.assertFalse(ls.looks_logged_in("https://www.streak.tech/login", c))
         self.assertFalse(ls.looks_logged_in("https://www.streak.tech/dashboard", []))
+
+
+class TestWindowsUnicodeEncoding(unittest.TestCase):
+    """Regression: Windows Python defaults to cp1252; token.json/manifest
+    must be written as UTF-8 or saving login data with ₹/emoji/Hindi in
+    localStorage crashes with UnicodeEncodeError (reported by user)."""
+
+    def test_save_login_files_with_unicode(self):
+        import json as _json
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import login_and_save as ls
+        cookies = [{"domain": ".streak.tech", "path": "/", "secure": True,
+                    "expires": 0, "name": "session", "value": "abc"}]
+        local = {"note": "Profit ₹1,000 🚀 मुनाफा"}
+        with tempfile.TemporaryDirectory() as tmp:
+            tp, cp = ls.save_login_files(cookies, "https://www.streak.tech/dashboard",
+                                         local, {}, Path(tmp))
+            data = _json.loads(tp.read_bytes().decode("utf-8"))
+            self.assertEqual(data["local_storage"]["note"], "Profit ₹1,000 🚀 मुनाफा")
+            # source must explicitly use utf-8 for this write
+            src = (Path(__file__).resolve().parent.parent / "tools" / "login_and_save.py").read_text(encoding="utf-8")
+            self.assertIn('token_path.write_text', src)
+            self.assertIn('encoding="utf-8"', src)

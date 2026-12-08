@@ -199,7 +199,7 @@ def load_cookies(path: str | None, cookie_string: str | None) -> dict:
                 k, v = part.split("=", 1)
                 cookies[k.strip()] = v.strip()
     if path:
-        for line in Path(path).read_text(errors="ignore").splitlines():
+        for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -219,7 +219,7 @@ def load_cookies_from_token(path: str) -> dict:
     Accepts: our format {"cookies":[{name,value,...}]}, Playwright
     storage_state {"cookies":[...]}, a bare list of cookies, or a plain
     {"name": "value"} dict."""
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     cookies: dict[str, str] = {}
     items = data.get("cookies") if isinstance(data, dict) else data
     if isinstance(items, list):
@@ -315,7 +315,7 @@ def load_manifest(out: Path) -> dict[str, dict]:
     if not fp.exists():
         return {}
     try:
-        data = json.loads(fp.read_text())
+        data = json.loads(fp.read_text(encoding="utf-8"))
         items = data["pages"] if isinstance(data, dict) else data
         return {e["url"]: e for e in items if e.get("url")}
     except Exception:
@@ -325,10 +325,10 @@ def load_manifest(out: Path) -> dict[str, dict]:
 def save_manifest(out: Path, by_url: dict[str, dict]):
     items = list(by_url.values())
     (out / "manifest.json").write_text(json.dumps(
-        {"site": "streak.tech mirror", "pages": items}, indent=2, ensure_ascii=False))
+        {"site": "streak.tech mirror", "pages": items}, indent=2, ensure_ascii=False), encoding="utf-8")
     fields = ["url", "depth", "discovered_from", "status", "content_type",
               "bytes", "sha256", "title", "local_file", "error", "resumed_skip"]
-    with open(out / "manifest.csv", "w", newline="") as f:
+    with open(out / "manifest.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(items)
@@ -434,7 +434,16 @@ def parse_page(text: str, url: str):
     return " ".join(parser.title.split()), found, base
 
 
+def _utf8_console():
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_console()
     ap = argparse.ArgumentParser(description="Download streak.tech entirely (menus/dropdowns/popups/sub-pages), resume-friendly, offline-ready.")
     ap.add_argument("start_url", nargs="?", help="Page 1 to start from, e.g. https://www.streak.tech/dashboard (you can re-run from here later to grab missed pages)")
     ap.add_argument("--out", default="mirror", help="output directory (default: mirror/)")
@@ -475,7 +484,7 @@ def main(argv=None) -> int:
     if not args.only_seed:
         seeds += list(DEFAULT_SEEDS)
         if not args.no_seed_file and SEED_FILE.exists():
-            seeds += [ln.strip() for ln in SEED_FILE.read_text().splitlines()
+            seeds += [ln.strip() for ln in SEED_FILE.read_text(encoding="utf-8").splitlines()
                       if ln.strip() and not ln.strip().startswith("#")]
     if not seeds:
         ap.error("no start URL: pass a positional START_URL or --seed")
@@ -555,7 +564,7 @@ def main(argv=None) -> int:
                 entry.update(prev)
                 entry["resumed_skip"] = True
                 stats["resumed_skip"] += 1
-                text = local.read_text(errors="ignore") if ext in ("", ".html", ".htm", ".css", ".js", ".xml", ".txt") or "html" in (prev.get("content_type") or "") else ""
+                text = local.read_text(encoding="utf-8", errors="ignore") if ext in ("", ".html", ".htm", ".css", ".js", ".xml", ".txt") or "html" in (prev.get("content_type") or "") else ""
                 if text:
                     _t, found, base = parse_page(text, url) if ("html" in (prev.get("content_type") or "") or ext in ("", ".html")) else ("", extract_links_from_text(text), url)
                     if depth < args.max_depth:

@@ -59,7 +59,7 @@ def cookies_to_netscape(cookies: list[dict]) -> str:
 
 def cookies_txt_to_list(path: str | Path) -> list[dict]:
     out = []
-    for line in Path(path).read_text(errors="ignore").splitlines():
+    for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -99,8 +99,8 @@ def save_login_files(cookies: list[dict], url: str = "",
     cookies_path = out_dir / "cookies.txt"
     token_path.write_text(json.dumps(
         token_dict_from_cookies(cookies, url, local_storage, session_storage),
-        indent=2, ensure_ascii=False))
-    cookies_path.write_text(cookies_to_netscape(cookies))
+        indent=2, ensure_ascii=False), encoding="utf-8")
+    cookies_path.write_text(cookies_to_netscape(cookies), encoding="utf-8")
     return token_path, cookies_path
 
 
@@ -170,6 +170,7 @@ def run_browser(url: str, timeout: int, out_dir: Path) -> int:
             print("Tip: login in the browser, then press Enter in this console.")
             browser.close()
             return 1
+        final_url = page.url
         try:
             cookies = ctx.cookies()
             local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))")
@@ -178,7 +179,7 @@ def run_browser(url: str, timeout: int, out_dir: Path) -> int:
             cookies, local, session = ctx.cookies(), {}, {}
         browser.close()
 
-    tp, cp = save_login_files(cookies, page.url if 'page' in dir() else url, local, session, out_dir)
+    tp, cp = save_login_files(cookies, final_url, local, session, out_dir)
     print(f"✓ Saved {tp}  ({len(cookies)} cookies)")
     print(f"✓ Saved {cp}")
     print("Next (PyCharm: run download_streak.py with parameters):")
@@ -187,7 +188,16 @@ def run_browser(url: str, timeout: int, out_dir: Path) -> int:
     return 0
 
 
+def _utf8_console():
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_console()
     ap = argparse.ArgumentParser(description="Login with Kite in a browser and auto-save token.json + cookies.txt")
     ap.add_argument("--url", default=DEFAULT_URL, help="page to open for login")
     ap.add_argument("--timeout", type=int, default=300, help="seconds to wait for login")
@@ -198,7 +208,7 @@ def main(argv=None) -> int:
     if args.convert:
         src = Path(args.convert)
         if src.suffix.lower() == ".json":
-            data = json.loads(src.read_text())
+            data = json.loads(src.read_text(encoding="utf-8"))
             cookies = data.get("cookies") or []
             tp, cp = save_login_files(cookies, data.get("url", ""), data.get("local_storage"), data.get("session_storage"), Path(args.out_dir))
             print(f"✓ {src} -> {cp}")

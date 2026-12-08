@@ -65,7 +65,7 @@ def check(root: Path, allowed_suffixes=("streak.tech",)) -> list[str]:
     mp = root / "manifest.json"
     if mp.exists():
         try:
-            data = json.loads(mp.read_text())
+            data = json.loads(mp.read_text(encoding="utf-8"))
             for e in (data.get("pages") or data):
                 lf = e.get("local_file")
                 if lf and not (root / lf).exists():
@@ -73,7 +73,7 @@ def check(root: Path, allowed_suffixes=("streak.tech",)) -> list[str]:
         except Exception as ex:
             problems.append(f"manifest.json unreadable: {ex}")
     for fp in sorted(list(root.rglob("*.html")) + list(root.rglob("*.htm")) + list(root.rglob("*.css")) + list(root.rglob("*.js")) + list(root.rglob("*.mjs"))):
-        text = fp.read_text(errors="ignore")
+        text = fp.read_text(encoding="utf-8", errors="ignore")
         refs = refs_in(text)
         if fp.suffix in (".js", ".mjs"):  # lazy JS chunks referenced only inside JS
             refs += JS_ASSET_RE.findall(text)
@@ -92,6 +92,10 @@ def check(root: Path, allowed_suffixes=("streak.tech",)) -> list[str]:
 
 
 def main(argv=None) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     ap = argparse.ArgumentParser(description="Verify all links in an offline mirror.")
     ap.add_argument("mirror", nargs="?", default="mirror")
     ap.add_argument("--host", help="only check this host subfolder, e.g. www.streak.tech")
