@@ -233,8 +233,41 @@ def load_cookies_from_token(path: str) -> dict:
     return cookies
 
 
-def fetch(url: str, cookies: dict, timeout: float, ua: str):
+def find_auth_value(token_data) -> str:
+    """Find a bearer/JWT token inside token.json local_storage (after-login
+    API data is usually authorised with it, not cookies). Returns '' if none."""
+    if not isinstance(token_data, dict):
+        return ""
+    storage = {}
+    for src in (token_data.get("local_storage") or {}, token_data.get("session_storage") or {}):
+        if isinstance(src, dict):
+            storage.update(src)
+    # exact-ish keys first, then any JWT-looking value
+    for k, v in storage.items():
+        lk = str(k).lower()
+        if isinstance(v, str) and v and any(x in lk for x in ("token", "auth", "jwt", "session")):
+            return v
+    for v in storage.values():
+        if isinstance(v, str) and v.startswith("eyJ") and v.count(".") >= 2:
+            return v
+    return ""
+
+
+def load_auth_header(token_path: str) -> dict:
+    try:
+        data = json.loads(Path(token_path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    v = find_auth_value(data)
+    if not v:
+        return {}
+    return {"Authorization": v if v.lower().startswith("bearer ") else f"Bearer {v}"}
+
+
+def fetch(url: str, cookies: dict, timeout: float, ua: str, extra_headers: dict | None = None):
     headers = {"User-Agent": ua, "Accept": "*/*"}
+    if extra_headers:
+        headers.update(extra_headers)
     if cookies:
         headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
     req = urllib.request.Request(url, headers=headers)
@@ -475,8 +508,12 @@ def main(argv=None) -> int:
 
     out = Path(args.out)
     cookies = load_cookies(args.cookies, args.cookie_string)
+    auth_headers: dict = {}
     if getattr(args, "token", None):
         cookies.update(load_cookies_from_token(args.token))
+        auth_headers = load_auth_header(args.token)
+        if auth_headers:
+            print("[login] using Authorization token from token.json for API data")
     print(f"[login] replaying {len(cookies)} cookies (values never printed)" if cookies else
           "[login] no cookies supplied -- public pages only; dashboard will return the login wall")
 
@@ -529,7 +566,7 @@ def main(argv=None) -> int:
             if u in seen or u in done_urls:
                 continue
             try:
-                status, _ct, body = fetch(u, cookies, args.timeout, args.user_agent)
+                status, _ct, body = fetch(u, cookies, args.timeout, args.user_agent, auth_headers)
                 if status == 200:
                     enqueue(u, 0, f"{netloc}/{suffix}")
                     text = body.decode("utf-8", "ignore")
@@ -579,7 +616,7 @@ def main(argv=None) -> int:
 
             # ---- fetch (start pages always re-fetched, so new menu items appear) ----
             try:
-                status, ctype, body = fetch(url, cookies, args.timeout, args.user_agent)
+                status, ctype, body = fetch(url, cookies, args.timeout, args.user_agent, auth_headers)
             except urllib.error.HTTPError as e:
                 entry.update(status=e.code, error=str(e))
                 stats["failed"] += 1

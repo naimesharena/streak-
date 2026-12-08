@@ -385,3 +385,60 @@ class TestWindowsUnicodeEncoding(unittest.TestCase):
             src = (Path(__file__).resolve().parent.parent / "tools" / "login_and_save.py").read_text(encoding="utf-8")
             self.assertIn('token_path.write_text', src)
             self.assertIn('encoding="utf-8"', src)
+
+
+class TestAfterLoginData(unittest.TestCase):
+    def test_find_auth_value_and_header(self):
+        self.assertEqual(ds.find_auth_value({"local_storage": {"token": "abc123"}}), "abc123")
+        self.assertEqual(ds.find_auth_value({"local_storage": {"x": "eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.sig"}}),
+                         "eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.sig")
+        self.assertEqual(ds.find_auth_value({"local_storage": {"theme": "dark"}}), "")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "token.json"
+            p.write_text('{"cookies": [], "local_storage": {"access_token": "tok9"}}', encoding="utf-8")
+            self.assertEqual(ds.load_auth_header(str(p)), {"Authorization": "Bearer tok9"})
+
+    def test_storage_state_and_api_classify(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "token.json"
+            p.write_text('{"url": "https://www.streak.tech/dashboard", '
+                         '"cookies": [{"name": "s", "value": "v", "domain": ".streak.tech"}], '
+                         '"local_storage": {"token": "t1"}}', encoding="utf-8")
+            st = dal.storage_state_from_token(p)
+            self.assertEqual(st["cookies"][0]["name"], "s")
+            self.assertEqual(st["origins"][0]["localStorage"][0]["value"], "t1")
+        self.assertTrue(dal.is_api_response("https://api.streak.tech/api/strategies", "application/json"))
+        self.assertTrue(dal.is_api_response("https://www.streak.tech/data.json", "text/html"))
+        self.assertFalse(dal.is_api_response("https://www.streak.tech/dashboard", "text/html"))
+
+    def test_static_after_login_saves_api_json(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "site"; root.mkdir()
+            (root / "dashboard").mkdir()
+            (root / "dashboard" / "index.html").write_text(
+                '<html><head><title>Dash</title></head><body>'
+                '<script src="/app.js"></script>Dash</body></html>')
+            (root / "app.js").write_text('fetch("/api/strategies.json")')
+            (root / "api").mkdir()
+            (root / "api" / "strategies.json").write_text('{"strategies": [{"name": "My RSI"}]}', encoding="utf-8")
+            handler = partial(SimpleHTTPRequestHandler, directory=str(root))
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                out = Path(tmp) / "mirror-after-login"
+                rc = dal.main([f"http://127.0.0.1:{port}/dashboard/", "--static",
+                               "--out", str(out), "--token", str(Path(tmp) / "nope.json"),
+                               "--extra-host", "127.0.0.1", "--delay", "0", "--timeout", "5",
+                               "--max-depth", "3", "--max-pages", "50"])
+                self.assertEqual(rc, 0)
+                saved = list(out.rglob("strategies.json"))
+                self.assertTrue(saved, "API JSON after login must be saved")
+                self.assertIn("My RSI", saved[0].read_text(encoding="utf-8"))
+                self.assertTrue((out / "index.html").exists())
+            finally:
+                server.shutdown()

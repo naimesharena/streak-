@@ -42,6 +42,7 @@ Everything else in this guide explains each step, options, and fixes.
 |---|---|---|---|
 | **1st** | `1 Login and Save Token (FIRST)` | `tools/login_and_save.py` | Opens browser → you login with Kite → **auto-saves `token.json` + `cookies.txt`** in the project root |
 | **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
+| **2b** | `2b Download After-Login Data` | `tools/download_after_login.py` | **After-login data**: logged-in browser visits all pages, saves API/JSON (your strategies/scanners/holdings…) + browser storage to `mirror-after-login/` |
 | **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | Verifies all links offline |
 | **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Runs site at http://localhost:8000/ |
 
@@ -308,6 +309,31 @@ python3 tools/download_streak.py https://www.streak.tech/dashboard \
 
 ---
 
+## 6b. Download AFTER-LOGIN data (dashboard API data, not just pages)
+
+Pages alone are shells — your real data (strategies, scanners,
+watchlists, holdings, orders) is loaded by API calls after login.
+Capture it with the dedicated tool (PyCharm config **2b**, or):
+
+```bash
+# Browser mode (recommended): reuses token.json login, clicks menus,
+# scrolls, saves rendered pages + every API/JSON response + storage:
+python3 tools/download_after_login.py https://www.streak.tech/dashboard \
+    --out mirror-after-login --token token.json
+
+# No-browser mode (uses cookies + Authorization token from token.json):
+python3 tools/download_after_login.py https://www.streak.tech/dashboard \
+    --static --out mirror-after-login --token token.json
+```
+
+Output: `mirror-after-login/index.html` (summary: pages vs API files),
+`mirror-after-login/manifest.json`, API JSON under the API host folder,
+per-page storage under `__after_login__/*-storage.json`, and a refreshed
+`token.json`. If you get login/401 pages, your session expired — re-run
+config **1** (login_and_save) and try again. Still also do the manual
+screenshot backup in Step 8 for anything loaded only by special clicks.
+
+---
 ## 7. Step 6 — Test offline (same working as online)
 
 ### 7.1 Check every link

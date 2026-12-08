@@ -1,5 +1,6 @@
 # Downloaded mirrors and login sessions must never be committed/shared
 mirror/
+mirror-after-login/
 cookies.txt
 *.cookies.txt
 token.json
