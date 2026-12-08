@@ -94,6 +94,13 @@ python3 tools/check_offline.py mirror
 python3 tools/offline_server.py --out mirror --host www.streak.tech  # http://localhost:8000/
 ```
 
+**JavaScript:** yes — required (dashboard/menus/popups/navigation run on
+JS) and downloaded: every `<script src>`, JS-bundle asset path and lazy
+chunk is saved, and `--render` additionally captures every JS/CSS/JSON
+file a real browser loads. Offline, saved JS runs like online (menus,
+popups, navigation); live API/trading data cannot, once the servers are
+gone. See [`OFFLINE.md`](OFFLINE.md) → “JavaScript”.
+
 New/changed in the downloader: positional start page (`START_URL`) +
 `--only-seed`, resume/incremental by default (`--force` to redo all),
 JS-bundle & `data-*` popup-link discovery, `--render` browser mode for

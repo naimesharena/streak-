@@ -227,3 +227,96 @@ class TestResumeAndOffline(unittest.TestCase):
                 self.assertEqual(cm.exception.code, 404)
             finally:
                 off.shutdown()
+
+
+class TestJavaScript(unittest.TestCase):
+    def test_extracts_lazy_js_chunks_from_bundles(self):
+        text = ('a="/_next/static/chunks/123-abc.js"; '
+                'b="https://www.streak.tech/_next/static/media/logo.png"; '
+                'c="chunks/lazy.js"; d="/dashboard"')
+        links = ds.extract_links_from_text(text)
+        self.assertIn("/_next/static/chunks/123-abc.js", links)
+        self.assertIn("chunks/lazy.js", links)
+        self.assertIn("https://www.streak.tech/_next/static/media/logo.png", links)
+
+    def test_script_src_js_is_downloaded_and_checked(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import check_offline
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "site"; root.mkdir()
+            _fixture_site(root)  # index.html loads /app.js
+            handler = partial(SimpleHTTPRequestHandler, directory=str(root))
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                out = Path(tmp) / "mirror"
+                old = ds.DEFAULT_SEEDS; ds.DEFAULT_SEEDS = []
+                try:
+                    rc = ds.main([f"http://127.0.0.1:{port}/", "--only-seed",
+                                  "--out", str(out), "--rewrite",
+                                  "--extra-host", "127.0.0.1", "--max-depth", "4",
+                                  "--delay", "0", "--timeout", "5", "--no-seed-file"])
+                finally:
+                    ds.DEFAULT_SEEDS = old
+                self.assertEqual(rc, 0)
+                js = out / "127.0.0.1" / "app.js"
+                self.assertTrue(js.exists(), "JS file must be downloaded")
+                self.assertIn("/dashboard/", js.read_text())
+                self.assertEqual(check_offline.check(out), [])
+            finally:
+                server.shutdown()
+
+    def test_save_rendered_assets_browser_js(self):
+        # Simulates JS/CSS captured by --render (Playwright) network listener.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mirror"; out.mkdir()
+            assets = [
+                ("https://www.streak.tech/_next/static/chunks/lazy-9.js",
+                 "text/javascript", b"console.log('lazy chunk')"),
+                ("https://www.streak.tech/_next/static/css/site.css",
+                 "text/css", b"body{color:red}"),
+                ("https://evil.example.com/x.js", "text/javascript", b"nope"),
+                ("https://www.streak.tech/_next/static/chunks/lazy-9.js",
+                 "text/javascript", b"console.log('lazy chunk')"),
+            ]
+            by_url: dict = {}
+            n = ds.save_rendered_assets(assets, out, "https://www.streak.tech/dashboard", by_url, [])
+            self.assertEqual(n, 2)  # dup skipped, external host skipped
+            p = out / "www.streak.tech" / "_next" / "static" / "chunks" / "lazy-9.js"
+            self.assertTrue(p.exists())
+            self.assertEqual(by_url["https://www.streak.tech/_next/static/chunks/lazy-9.js"]["status"], 200)
+            # resume: second save must not overwrite
+            n2 = ds.save_rendered_assets(assets[:1], out, "x", by_url, [])
+            self.assertEqual(n2, 0)
+
+    def test_check_offline_flags_missing_js_chunk(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import check_offline
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mirror" / "www.streak.tech" / "_next" / "static"
+            root.mkdir(parents=True)
+            (root / "main.js").write_text('load("/_next/static/chunks/missing-1.js")')
+            problems = check_offline.check(Path(tmp) / "mirror")
+            self.assertTrue(any("missing-1.js" in p for p in problems), problems)
+            (root / "chunks").mkdir()
+            (root / "chunks" / "missing-1.js").write_text("// ok")
+            self.assertEqual(check_offline.check(Path(tmp) / "mirror"), [])
+
+    def test_offline_server_serves_js_with_javascript_mime(self):
+        import urllib.request
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / "www.streak.tech"; host.mkdir(parents=True)
+            (host / "index.html").write_text('<script src="/app.js"></script>')
+            (host / "app.js").write_text("console.log(1)")
+            off = offline_server.build_server(Path(tmp), "www.streak.tech", "127.0.0.1", 0)
+            port = off.server_address[1]
+            threading.Thread(target=off.serve_forever, daemon=True).start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=5) as r:
+                    self.assertIn("javascript", r.headers.get_content_type())
+                    self.assertIn("console.log", r.read().decode())
+            finally:
+                off.shutdown()

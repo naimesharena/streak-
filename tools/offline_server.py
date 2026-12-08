@@ -23,6 +23,12 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Browsers refuse to execute JS modules with the wrong MIME type.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("text/css", ".css")
+
 
 def make_handler(directory: Path, fallback_index: Path | None = None):
     directory = Path(directory).resolve()

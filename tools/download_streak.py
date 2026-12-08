@@ -33,6 +33,12 @@ Login (dashboard): after "Login with Kite" in YOUR browser, export cookies
   to cookies.txt and pass --cookies cookies.txt.  NEVER share your
   password, Kite PIN, or cookies.txt with anyone.
 
+JavaScript: YES, required and downloaded.  Every <script src> file,
+  preload chunk and JS-bundle asset path is saved; with --render the
+  browser also saves JS/CSS/JSON files it loads lazily (e.g. dashboard
+  chunks that only load after opening a menu).  Offline, those JS files
+  run the menus/dropdowns/popups/navigation exactly like online -- but
+  live API/trading data cannot work after shutdown (server is gone).
 Optional rendered crawl: --render uses Playwright (if installed) to load
   each page in a real browser, click/hover dropdown & popup buttons, and
   save the rendered DOM -- catches menus that only appear after a click.
@@ -216,10 +222,19 @@ def fetch(url: str, cookies: dict, timeout: float, ua: str):
         return resp.status, resp.headers.get_content_type() or "", resp.read()
 
 
+ASSET_PATH_RE = re.compile(
+    r"""["']((?:https?://|//|/|\w[\w.-]*/)[^"'\s\\]+\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json))["']""", re.I)
+STATIC_PATH_RE = re.compile(r"""["']((?:https?://|//|/)[^"'\s\\]*/static/[^"'\s\\]+)["']""")
+
+
 def extract_links_from_text(text: str) -> list[str]:
-    """Links hidden in CSS url(), JS route strings and absolute URLs."""
+    """Links hidden in CSS url(), JS route strings, JS asset chunks
+    (e.g. "/_next/static/chunks/123-abc.js" loaded lazily by the app),
+    /static/ paths and absolute URLs."""
     found = [m.group(2) for m in CSS_URL_RE.finditer(text)]
     found += ABS_URL_RE.findall(text)
+    found += ASSET_PATH_RE.findall(text)
+    found += STATIC_PATH_RE.findall(text)
     found += ROUTE_RE.findall(text)
     return found
 
@@ -307,19 +322,26 @@ class Renderer:
         self.clicks = clicks
         self.ok = False
         self._pw = self._browser = self._page = None
+        self._responses: list = []
         try:
             from playwright.sync_api import sync_playwright  # optional dep
             self._pw = sync_playwright().start()
             self._browser = self._pw.chromium.launch()
             self._page = self._browser.new_page()
+            # Capture EVERY file the browser loads: JS chunks (incl. lazy
+            # ones loaded only after a menu opens), CSS, images, fonts and
+            # JSON API responses -- all saved to the mirror by the caller.
+            self._page.on("response", lambda r: self._responses.append(r))
             self.ok = True
         except Exception as e:
             print(f"[render] Playwright not available ({e}); static crawl only. "
                   f"Install with: pip install playwright && playwright install chromium")
 
-    def render(self, url: str, timeout_ms: int) -> str | None:
+    def render(self, url: str, timeout_ms: int):
+        """Return (rendered_html, [(url, content_type, body_bytes), ...])."""
         if not self.ok:
-            return None
+            return None, []
+        self._responses = []
         try:
             self._page.goto(url, wait_until="networkidle", timeout=timeout_ms)
             for sel in ("button[aria-haspopup='true']", "[data-dropdown]",
@@ -330,9 +352,21 @@ class Renderer:
                     except Exception:
                         pass
             self._page.wait_for_timeout(400)
-            return self._page.content()
+            assets = []
+            for r in self._responses:
+                try:
+                    if r.status != 200 or r.url == url:
+                        continue
+                    ctype = (r.headers or {}).get("content-type", "")
+                    ext = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
+                    if ext in ASSET_EXTS or any(k in ctype for k in
+                            ("javascript", "ecmascript", "css", "json", "image/", "font")):
+                        assets.append((r.url, ctype.split(";")[0], r.body()))
+                except Exception:
+                    pass
+            return self._page.content(), assets
         except Exception:
-            return None
+            return None, []
 
     def close(self):
         try:
@@ -340,6 +374,30 @@ class Renderer:
             if self._pw: self._pw.stop()
         except Exception:
             pass
+
+
+def save_rendered_assets(assets, out: Path, discovered_from: str, by_url: dict,
+                         extra_hosts: list[str], depth: int = 0) -> int:
+    """Save JS/CSS/JSON/image files captured by the browser (--render) into
+    the mirror and add them to the manifest. Returns how many were saved.
+    Files already in the mirror (resume) are not overwritten."""
+    saved = 0
+    for url, ctype, body in assets or []:
+        if not body or not is_allowed(url, extra_hosts):
+            continue
+        existing = by_url.get(url)
+        if existing and existing.get("local_file") and (out / existing["local_file"]).exists():
+            continue
+        dest = local_path_for(url, out)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
+        by_url[url] = {"url": url, "depth": depth, "discovered_from": discovered_from,
+                       "status": 200, "content_type": ctype, "bytes": len(body),
+                       "sha256": hashlib.sha256(body).hexdigest(), "title": "",
+                       "local_file": str(dest.relative_to(out)), "error": "",
+                       "resumed_skip": False}
+        saved += 1
+    return saved
 
 
 def parse_page(text: str, url: str):
@@ -513,8 +571,9 @@ def main(argv=None) -> int:
             is_html = "html" in ctype or ext in ("", ".html", ".htm")
             text = body.decode("utf-8", "ignore") if (is_html or ext in ASSET_EXTS) else ""
 
+            rendered_assets: list = []
             if renderer and is_html:
-                rendered = renderer.render(url, int(args.timeout * 1000))
+                rendered, rendered_assets = renderer.render(url, int(args.timeout * 1000))
                 if rendered:
                     text = rendered
                     body = rendered.encode("utf-8")
@@ -552,6 +611,16 @@ def main(argv=None) -> int:
                 entry["local_file"] = str(dest.relative_to(out))
                 stats["downloaded"] += 1
                 by_url[url] = entry
+                if rendered_assets:  # JS/CSS/JSON the browser loaded for this page
+                    n = save_rendered_assets(rendered_assets, out, url, by_url,
+                                             args.extra_host, depth)
+                    if n:
+                        print(f"    [render] saved {n} JS/CSS/asset files loaded by the browser")
+                        stats["downloaded"] += n
+                        for a_url, _ct, a_body in rendered_assets:
+                            if is_allowed(a_url, args.extra_host) and a_url in by_url:
+                                for link in extract_links_from_text(a_body.decode("utf-8", "ignore")):
+                                    enqueue(link, depth + 1, url, base=a_url)
             if args.delay:
                 time.sleep(args.delay)
     finally:

@@ -75,3 +75,30 @@ like the online server — so in-app navigation keeps working offline.
 ```bash
 ./tools/download_streak.sh https://www.streak.tech/dashboard cookies.txt
 ```
+
+## JavaScript — yes, required, and downloaded
+
+This site's dashboard, menus, dropdowns, popups and page-to-page
+navigation are driven by JavaScript, so the tool downloads JS too:
+
+- Every `<script src="...">` file (Next.js bundles in `/_next/static/…`)
+- JS/CSS asset paths referenced **inside** JS bundles, including lazy
+  chunks like `/_next/static/chunks/123-abc.js` that load only when a
+  menu/page opens
+- With `--render`, **every JS/CSS/JSON file the real browser loads**
+  while opening menus is captured from the network and saved
+
+Offline, the saved JS runs exactly like online: dropdowns, popups,
+navigation and static pages work. The offline server serves `.js` with
+the correct `text/javascript` MIME type (browsers refuse modules
+otherwise), and `check_offline.py` also verifies JS chunk references.
+
+What JS **cannot** do offline: call the live Streak/Kite servers
+(prices, orders, login) — after shutdown those servers are gone, no
+download can change that. For your personal strategy/scanner *data*,
+also screenshot/copy conditions while logged in (see
+`LOGIN_AND_YOUR_DATA.md`).
+
+**Recommendation:** for the dashboard/app, always add `--render`:
+`pip install playwright && playwright install chromium` once, then
+`python3 tools/download_streak.py <page1> --out mirror --cookies cookies.txt --rewrite --render`

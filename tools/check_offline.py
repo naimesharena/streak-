@@ -24,6 +24,8 @@ from pathlib import Path
 ATTR_RE = re.compile(r"""(?:href|src|action|poster|data-url|data-href|data-src)\s*=\s*["']([^"']*)["']""", re.I)
 SRCSET_RE = re.compile(r"""srcset\s*=\s*["']([^"']*)["']""", re.I)
 CSS_RE = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.I)
+# JS files reference lazy chunks like "/_next/static/chunks/123-abc.js"
+JS_ASSET_RE = re.compile(r"""["']((?:https?://|//|/|\w[\w.-]*/)[^"'\s\\]+\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|woff2?|json))["']""", re.I)
 SKIP = ("mailto:", "tel:", "javascript:", "data:", "blob:", "#")
 
 
@@ -35,14 +37,23 @@ def refs_in(text: str):
     return out
 
 
-def resolve_ok(base_file: Path, ref: str) -> bool:
-    target = (base_file.parent / urllib.parse.unquote(urllib.parse.urlparse(ref).path)).resolve()
-    if target.is_file():
-        return True
-    if (target / "index.html").is_file():
-        return True
-    if target.suffix == "" and (Path(str(target) + ".html")).is_file():
-        return True
+def resolve_ok(base_file: Path, ref: str, root: Path | None = None) -> bool:
+    rel = urllib.parse.unquote(urllib.parse.urlparse(ref).path)
+    candidates = [(base_file.parent / rel).resolve()]
+    if rel.startswith("/") and root is not None:
+        # Absolute paths (common in JS chunks) resolve from the host root:
+        # try the mirror root and the first-level host folder.
+        candidates.append((root / rel.lstrip("/")).resolve())
+        try:
+            host_root = root / base_file.relative_to(root).parts[0]
+            candidates.append((host_root / rel.lstrip("/")).resolve())
+        except Exception:
+            pass
+    for target in candidates:
+        if target.is_file() or (target / "index.html").is_file():
+            return True
+        if target.suffix == "" and Path(str(target) + ".html").is_file():
+            return True
     return False
 
 
@@ -61,9 +72,12 @@ def check(root: Path, allowed_suffixes=("streak.tech",)) -> list[str]:
                     problems.append(f"manifest: missing file {lf} for {e.get('url')}")
         except Exception as ex:
             problems.append(f"manifest.json unreadable: {ex}")
-    for fp in sorted(list(root.rglob("*.html")) + list(root.rglob("*.htm")) + list(root.rglob("*.css"))):
+    for fp in sorted(list(root.rglob("*.html")) + list(root.rglob("*.htm")) + list(root.rglob("*.css")) + list(root.rglob("*.js")) + list(root.rglob("*.mjs"))):
         text = fp.read_text(errors="ignore")
-        for ref in refs_in(text):
+        refs = refs_in(text)
+        if fp.suffix in (".js", ".mjs"):  # lazy JS chunks referenced only inside JS
+            refs += JS_ASSET_RE.findall(text)
+        for ref in refs:
             ref = ref.strip()
             if not ref or ref.startswith(SKIP):
                 continue
@@ -72,7 +86,7 @@ def check(root: Path, allowed_suffixes=("streak.tech",)) -> list[str]:
                 if any(host == s or host.endswith("." + s) for s in allowed_suffixes):
                     problems.append(f"{fp.relative_to(root)}: ONLINE link not rewritten: {ref}")
                 continue  # genuinely external (apps.apple.com etc.) -- fine offline, just won't load
-            if not resolve_ok(fp, ref):
+            if not resolve_ok(fp, ref, root):
                 problems.append(f"{fp.relative_to(root)}: BROKEN link: {ref}")
     return problems
 
