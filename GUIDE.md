@@ -13,10 +13,14 @@ dropdowns, popups, sub-pages and pages inside pages, including the
 ## 0. Quick start (copy-paste)
 
 ```bash
-# 1) Log in with Kite in your browser, export cookies → cookies.txt (Step 3)
+# 1) FIRST run the login helper (auto-saves token.json + cookies.txt after
+#    you login with Kite in the browser it opens):
+python3 tools/login_and_save.py
+#    …then download with --token token.json (Step 3/4 below)
 # 2) Download everything (public + logged-in dashboard + JS), offline-ready:
 python3 tools/download_streak.py https://www.streak.tech/dashboard \
-    --out mirror --cookies cookies.txt --rewrite --max-depth 8
+    --out mirror --token token.json --rewrite --max-depth 8
+# (--cookies cookies.txt works too -- both files hold the same login)
 
 # 3) Check every link works offline:
 python3 tools/check_offline.py mirror
@@ -27,6 +31,52 @@ python3 tools/offline_server.py --out mirror --host www.streak.tech
 ```
 
 Everything else in this guide explains each step, options, and fixes.
+
+---
+
+## 🖥️ Using PyCharm — which file runs first?
+
+**Run order (always this order):**
+
+| Order | Run configuration (already in this repo) | File | What it does |
+|---|---|---|---|
+| **1st** | `1 Login and Save Token (FIRST)` | `tools/login_and_save.py` | Opens browser → you login with Kite → **auto-saves `token.json` + `cookies.txt`** in the project root |
+| **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
+| **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | Verifies all links offline |
+| **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Runs site at http://localhost:8000/ |
+
+Ready-made PyCharm configurations are in `.idea/runConfigurations/` —
+open the project in PyCharm, pick e.g. **“1 Login and Save Token”** in
+the top-right dropdown, press **▶ Run**. (If PyCharm asks to trust the
+project, click Trust.)
+
+**“It did not auto-save token.json” — checklist:**
+- You must run **`login_and_save.py` first** — `download_streak.py` alone
+  does not login (by design: it never asks for your password). It only
+  *reads* `token.json`/`cookies.txt`.
+- Login inside the browser window that the script opens (not your normal
+  browser), then wait: it auto-saves when the dashboard is detected
+  (or press **Enter** in PyCharm’s Run console).
+- Files are saved in the **project root** (`streak-/token.json`), not in
+  `tools/`. Check there. `token.json`/`cookies.txt` are git-ignored —
+  they will not show as normal files to commit, that is correct/safe.
+- Playwright missing? The script prints the one-time install:
+  `pip install playwright` + `playwright install chromium`
+  (run them in PyCharm’s **Terminal** tab at the bottom).
+
+**Manual PyCharm configuration (if the ready-made ones don’t appear):**
+1. *Run → Edit Configurations → + → Python*
+2. **Script path:** `$PROJECT_DIR$/tools/download_streak.py`
+3. **Working directory:** `$PROJECT_DIR$`  ← important, so `token.json`
+   and `mirror/` are found/created in the project root
+4. **Parameters** (for the downloader):
+   `https://www.streak.tech/dashboard --out mirror --token token.json --rewrite --max-depth 8`
+5. Interpreter: *Settings → Project → Python Interpreter* → Python 3.9+
+
+> Running `download_streak.py` with **no parameters** in PyCharm also
+> works (it uses default start pages incl. `/dashboard`), but without
+> `--token`/`--cookies` you only get public pages — always use the
+> parameters above for the logged-in site.
 
 ---
 
@@ -86,7 +136,13 @@ All commands below run from that folder (`streak-`).
 
 ---
 
-## 3. Step 2 — Export your login cookies → `cookies.txt`
+## 3. Step 2 — Save your login → `token.json` + `cookies.txt` (auto)
+
+**Easiest (recommended):** run `python3 tools/login_and_save.py` first
+(PyCharm: config **1**). A browser opens, you login with Kite yourself,
+and it **auto-saves `token.json` + `cookies.txt`** in the project root —
+then use `--token token.json` in Step 4. The manual methods below are
+the fallback if you don’t want the browser helper.
 
 The tool replays your browser session from `cookies.txt`, so it can
 download `/dashboard` and everything inside. Two methods — use Method A

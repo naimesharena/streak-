@@ -2,4 +2,7 @@
 mirror/
 cookies.txt
 *.cookies.txt
+token.json
+*token*.json
+!archive/data/*.json
 __pycache__/

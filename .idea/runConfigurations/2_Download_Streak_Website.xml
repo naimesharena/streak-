@@ -1,0 +1,12 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="2 Download Streak Website" type="PythonConfiguration" factoryName="Python">
+    <module name="streak-" />
+    <option name="ENV_VARIABLES" />
+    <option name="PYTHONUNBUFFERED" value="1" />
+    <option name="SCRIPT_NAME" value="$PROJECT_DIR$/tools/download_streak.py" />
+    <option name="PARAMETERS" value="https://www.streak.tech/dashboard --out mirror --token token.json --rewrite --max-depth 8" />
+    <option name="SHOW_COMMAND_LINE" value="false" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <method v="2" />
+  </configuration>
+</component>

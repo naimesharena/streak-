@@ -320,3 +320,45 @@ class TestJavaScript(unittest.TestCase):
                     self.assertIn("console.log", r.read().decode())
             finally:
                 off.shutdown()
+
+
+class TestLoginSaveAndToken(unittest.TestCase):
+    def test_save_files_and_load_token_back(self):
+        import json as _json
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import login_and_save as ls
+        cookies = [{"domain": ".streak.tech", "path": "/", "secure": True,
+                    "expires": 0, "name": "session", "value": "abc123"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            tp, cp = ls.save_login_files(cookies, "https://www.streak.tech/dashboard",
+                                         {"token": "xyz"}, {}, Path(tmp))
+            self.assertTrue(tp.exists() and cp.exists())
+            data = _json.loads(tp.read_text())
+            self.assertEqual(data["cookies"][0]["value"], "abc123")
+            self.assertEqual(data["local_storage"]["token"], "xyz")
+            self.assertIn("session\tabc123", cp.read_text())
+            # downloader must accept token.json directly
+            self.assertEqual(ds.load_cookies_from_token(str(tp)), {"session": "abc123"})
+            # round-trip: token.json -> cookies list -> netscape
+            lst = ls.cookies_txt_to_list(cp)
+            self.assertEqual(lst[0]["name"], "session")
+
+    def test_token_formats(self):
+        import json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "token.json"
+            p.write_text(_json.dumps({"cookies": [{"name": "a", "value": "1"}]}))
+            self.assertEqual(ds.load_cookies_from_token(str(p)), {"a": "1"})
+            p.write_text(_json.dumps([{"name": "b", "value": "2"}]))
+            self.assertEqual(ds.load_cookies_from_token(str(p)), {"b": "2"})
+            p.write_text(_json.dumps({"session": "plain"}))
+            self.assertEqual(ds.load_cookies_from_token(str(p)), {"session": "plain"})
+
+    def test_looks_logged_in(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import login_and_save as ls
+        c = [{"domain": ".streak.tech", "name": "s", "value": "v"}]
+        self.assertTrue(ls.looks_logged_in("https://www.streak.tech/dashboard", c))
+        self.assertFalse(ls.looks_logged_in("https://www.streak.tech/", c))
+        self.assertFalse(ls.looks_logged_in("https://www.streak.tech/login", c))
+        self.assertFalse(ls.looks_logged_in("https://www.streak.tech/dashboard", []))

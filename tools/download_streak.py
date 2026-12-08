@@ -29,8 +29,9 @@ Offline mode (same working as online):
   like /dashboard/strategies also work) and prove the links with
   tools/check_offline.py.
 
-Login (dashboard): after "Login with Kite" in YOUR browser, export cookies
-  to cookies.txt and pass --cookies cookies.txt.  NEVER share your
+Login (dashboard): run tools/login_and_save.py FIRST -- it opens a browser,
+  you login with Kite yourself, and it AUTO-SAVES token.json + cookies.txt.
+  Then pass --token token.json (or --cookies cookies.txt).  NEVER share your
   password, Kite PIN, or cookies.txt with anyone.
 
 JavaScript: YES, required and downloaded.  Every <script src> file,
@@ -210,6 +211,25 @@ def load_cookies(path: str | None, cookie_string: str | None) -> dict:
                     if "=" in part:
                         k, v = part.split("=", 1)
                         cookies[k.strip()] = v.strip()
+    return cookies
+
+
+def load_cookies_from_token(path: str) -> dict:
+    """Load cookies from token.json saved by tools/login_and_save.py.
+    Accepts: our format {"cookies":[{name,value,...}]}, Playwright
+    storage_state {"cookies":[...]}, a bare list of cookies, or a plain
+    {"name": "value"} dict."""
+    data = json.loads(Path(path).read_text())
+    cookies: dict[str, str] = {}
+    items = data.get("cookies") if isinstance(data, dict) else data
+    if isinstance(items, list):
+        for c in items:
+            if isinstance(c, dict) and c.get("name") is not None:
+                cookies[str(c["name"])] = str(c.get("value") or "")
+    elif isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, str):
+                cookies[str(k)] = v
     return cookies
 
 
@@ -419,6 +439,7 @@ def main(argv=None) -> int:
     ap.add_argument("start_url", nargs="?", help="Page 1 to start from, e.g. https://www.streak.tech/dashboard (you can re-run from here later to grab missed pages)")
     ap.add_argument("--out", default="mirror", help="output directory (default: mirror/)")
     ap.add_argument("--cookies", help="Netscape cookies.txt exported AFTER Login with Kite")
+    ap.add_argument("--token", help="token.json auto-saved by tools/login_and_save.py (alternative to --cookies)")
     ap.add_argument("--cookie-string", help="raw 'a=b; c=d' cookie string (alternative)")
     ap.add_argument("--seed", action="append", default=[], help="extra start page (repeatable)")
     ap.add_argument("--only-seed", action="store_true", help="crawl ONLY from start_url/--seed (ignore default seeds + seeds.txt)")
@@ -445,6 +466,8 @@ def main(argv=None) -> int:
 
     out = Path(args.out)
     cookies = load_cookies(args.cookies, args.cookie_string)
+    if getattr(args, "token", None):
+        cookies.update(load_cookies_from_token(args.token))
     print(f"[login] replaying {len(cookies)} cookies (values never printed)" if cookies else
           "[login] no cookies supplied -- public pages only; dashboard will return the login wall")
 

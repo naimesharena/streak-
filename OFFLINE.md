@@ -7,6 +7,13 @@ inside those pages → …** The tool clicks through everything like a
 visitor, saves every page, then rewrites every link to the saved files
 so it all works offline — same as online.
 
+## Step 0 — Login first (auto-save token.json)
+
+```bash
+python3 tools/login_and_save.py   # browser opens -> you login with Kite -> token.json + cookies.txt auto-saved
+```
+In PyCharm use run config **1 Login and Save Token (FIRST)** -- see GUIDE.md "Using PyCharm".
+
 ## Step 1 — Download (start from Page 1)
 
 ```bash
