@@ -1,1 +1,138 @@
-# streak-
+# streak.tech — Complete Website Archive (before shutdown)
+
+> **⚠️ Deadline: Streak shuts down 10 December 2026, 4:00 PM IST.**
+> From that moment: no login, no strategies/scanners/charts, and **all user
+> data (saved strategies, scanner configs, charts, preferences) is permanently
+> deleted**. Support (`support@streak.tech`) also ends. See
+> [`archive/notice.html`](archive/notice.html) (original:
+> <https://www.streak.tech/notice>, notice dated 19 Nov 2026).
+
+This repo contains **(1)** a browsable offline archive of the entire public
+streak.tech website — every page in every menu / submenu / dropdown — and
+**(2)** a one-command downloader that captures the **login-gated dashboard**
+too, using *your own* Kite session, on *your own* machine.
+
+## 📁 What's inside
+
+| Path | What it is |
+|---|---|
+| `archive/index.html` | Homepage replica + archive home (all menus as dropdowns) |
+| `archive/notice.html` | Discontinuation notice (full text) |
+| `archive/terms.html`, `privacy.html`, `disclosure.html` | Legal pages (all sections) |
+| `archive/login.html` | “Login with Kite” — how login works (collects **no** credentials) |
+| `archive/dashboard.html` | The dashboard behind login: full menu structure reconstructed from the official help centre + capture instructions |
+| `archive/your-data.html` | **Export your own strategies/scanners before deletion** — step-by-step |
+| `archive/help/` | Help centre: **38 articles** — Home Page (6), Scalper Mode (7), Strategies (17), Scanners (6), Advance Create (2) — each with original images |
+| `archive/help/faq.html` | **All 94 FAQ questions** in menu order (searchable), each linked to its original answer |
+| `archive/sitemap.html` + `archive/manifest.json` | Every captured URL → archived file (142 entries) |
+| `archive/data/seeds.txt` | Every discovered URL (main site + all help articles + all 94 FAQs) — the downloader's seed list |
+| `archive/data/faq-index.json` | Machine-readable FAQ index |
+| `tools/download_streak.py` | **Full mirror tool** (stdlib only): BFS-crawls all menus/submenus/dropdowns incl. `/dashboard`, downloads HTML/CSS/JS/images, writes `manifest.json/csv`. Supports `--cookies` for the logged-in app |
+| `tools/download_streak.sh` | One-command wrapper |
+| `tools/build_archive.py` | Regenerates `archive/` from captured content |
+| `tests/` | Tests for the downloader (localhost crawl) |
+
+Browse it: `python3 -m http.server 8000 --directory archive` → http://localhost:8000
+
+## 🔐 The login / dashboard part — read this
+
+The real trading website is **behind login**: `streak.tech/dashboard`
+(also `beta.streak.tech`, `streak.zerodha.com`, Kite widgets). Login is
+**“Login with Kite”** (Zerodha OAuth) — there is no Streak password, and
+Streak does not store broker passwords.
+
+Verified 2026-12-08: opening `/dashboard` **without** a session returns
+only the marketing homepage/login wall. Your private dashboard — your
+strategies, scanners, watchlists, holdings, orders — exists only under
+your login, so **nobody can download it for you without your session,
+and you must never share your Kite password, PIN, or session cookies
+with anyone** (including anyone offering to “download it for you”).
+
+### Capture the logged-in site yourself (before 10 Dec, 4 PM)
+
+```bash
+# 1. Log in with Kite in your browser at streak.tech
+# 2. Export streak.tech cookies to cookies.txt
+#    (browser extension "Get cookies.txt LOCALLY", or DevTools F12 →
+#     Network → copy the Cookie: header of a streak.tech request)
+# 3. Run the mirror on your machine:
+python3 tools/download_streak.py --out mirror --cookies cookies.txt --rewrite --max-depth 8 --max-pages 5000
+#    or: ./tools/download_streak.sh cookies.txt
+# 4. Browse offline:
+python3 -m http.server 8000 --directory mirror/www.streak.tech
+#    → http://localhost:8000/dashboard/
+# 5. Delete cookies.txt afterwards. It is a login key!
+```
+
+The crawler follows every link in every menu/submenu/dropdown, plus
+links in JS bundles (SPA routes like Scalper/Strategies/Scanners),
+`robots.txt` and `sitemap.xml`, across `*.streak.tech` hosts, and saves
+pages + assets to `mirror/<host>/…` with `mirror/manifest.json`
+(url, file, status, title, size, sha256, discovered-from).
+`--list-only` just discovers URLs without downloading.
+
+**Also do the manual backup** (`archive/your-data.html`, Option B):
+open each of your strategies/scanners and screenshot/copy every
+condition, timeframe, instrument and SL/TP setting. SPA data screens
+load via APIs after login, so the mirror captures their HTML/JS shells —
+your condition lists are the irreplaceable data.
+
+## 🌐 What was captured, and how
+
+Crawled 2026-12-08 from `www.streak.tech` and `help.streak.tech`
+(all dropdown menus recursively):
+
+- **Main site:** `/`, `/notice`, `/terms`, `/privacy`, `/disclosure`, `/login`
+  (feature cards: Scalper, Strategies, Scanners, Backtest; app-store links;
+  footer legal links).
+- **Help centre menus → submenus:**
+  - *Home Page:* Homepage, Holdings and Live Strategies Summary, Charts and
+    quick insights, Watchlist, Live Scanners, Live backtest
+  - *Scalper Mode:* Scalper, Key Features, Chart & Instrument Management,
+    Place Trades Directly from Charts, Positions/Open Orders/Order Book,
+    Option Chain and Watchlist, Configuring Indicators
+  - *Strategies:* Strategies, Create Strategy, Equity Strategy, Execution
+    Tab, Options Strategy, Underlying Based, Time Based, Strike Selection,
+    Payoff Graph, Payoff Metrics, What is Backtest?, Key Performance
+    Metrics, Daily/Monthly Returns, Transaction Details, Backtest
+    Assumptions, Backtest Errors, Trading Charges
+  - *Scanners:* What are Scanners?, Why Use Scanners?, Create Scanner,
+    My Scanners, Scanner Alerts, Advance Create: Scanners (MTF logic)
+  - *Advance Create:* Math Operators & Functions, Advanced Create
+  - *FAQ:* all **94 questions** (index + seeds; full answers captured by
+    the downloader)
+- **Dashboard (login-gated):** structure documented in
+  `archive/dashboard.html` from the help centre (Home dashboard, indices,
+  Technicals, Option Chain, Watchlist, Scalper terminal, Equity/Options
+  Traders, Execution tab, Discover, scanners/alerts, order book,
+  positions, notifications, profile). Byte-exact capture requires your
+  session via the tool above.
+
+One help article (“Underlying Based Options Strategy”) returned no body
+text when fetched (script-loaded); its menu entry is archived with a
+note, and it is seeded for the downloader.
+
+### Honest limitations
+
+- This sandbox cannot reach streak.tech directly (egress-blocked), so
+  archive pages were captured via page fetches on 2026-12-08 and rebuilt
+  as clean offline webpages; images still reference the original hosts
+  while they're up. The downloader (run on your machine, before shutdown)
+  saves byte-exact HTML **and** all image/CSS/JS files locally.
+- Legal pages are archived section-by-section in faithful condensed form;
+  run the downloader for byte-exact originals.
+- Old public `/strategy/<slug>` and `/scanner/<slug>` URLs now return the
+  homepage/login wall without a session; with your session the crawler
+  will capture whatever they resolve to.
+
+## ✅ Verify
+
+```bash
+python3 -m unittest discover -s tests -v     # downloader tests (localhost)
+python3 tools/build_archive.py               # rebuild archive/
+python3 tools/download_streak.py --help
+```
+
+*Preservation copy made because the service is shutting down and user
+data will be deleted. © 2026 Streak (Streak AI Technologies Pvt. Ltd.).
+Original site: <https://www.streak.tech/> · Help: <https://help.streak.tech/>*

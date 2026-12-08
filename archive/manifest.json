@@ -1,0 +1,1001 @@
+{
+  "site": "streak.tech",
+  "captured": "2026-12-08",
+  "shutdown": "2026-12-10T16:00:00+05:30",
+  "pages": [
+    {
+      "original_url": "https://help.streak.tech/o0q373cpi0c0cfca1jvunp9t",
+      "archive_file": "help/home-page/homepage.html",
+      "title": "Homepage",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/u4mxvl9yb9xm50p1cyc3iltj",
+      "archive_file": "help/home-page/holdings-and-live-strategies.html",
+      "title": "Holdings and Live Strategies Summary",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/oe1tllunu28ba2fs3exeevfv",
+      "archive_file": "help/home-page/charts-and-quick-insights.html",
+      "title": "Charts and quick insights",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/at9gemaqq1j0inarro9y9ocw",
+      "archive_file": "help/home-page/watchlist.html",
+      "title": "Watchlist",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/jr7d3ic52dn9906uw31xqdy3",
+      "archive_file": "help/home-page/live-scanners.html",
+      "title": "Live Scanners",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/bcvxbpvzvw7cclsbwsuzgwcb",
+      "archive_file": "help/home-page/live-backtest.html",
+      "title": "Live backtest",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/e07ndyaqohxh2a7qtlenpke6",
+      "archive_file": "help/scalper-mode/scalper.html",
+      "title": "Scalper",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/t89spcydm637r34vf6z35j7i",
+      "archive_file": "help/scalper-mode/key-features.html",
+      "title": "Key Streak Scalper Features",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/s1cl1nsjzmmm1mz2aqnjgk0f",
+      "archive_file": "help/scalper-mode/chart-and-instrument-management.html",
+      "title": "Chart & Instrument Management",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/z28as9woiryua49o6exdxlp8",
+      "archive_file": "help/scalper-mode/place-trades-from-charts.html",
+      "title": "Place Trades Directly from Charts",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/xiigsosefl0i5vt69aiaj8ga",
+      "archive_file": "help/scalper-mode/positions-open-orders-order-book.html",
+      "title": "Positions, Open Orders, and Order Book",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/vm84uhsul2v7cdjog0iph2zv",
+      "archive_file": "help/scalper-mode/option-chain-and-watchlist.html",
+      "title": "Option Chain and Watchlist",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/gvix87i7w1k6y5t1s0i1wa0q",
+      "archive_file": "help/scalper-mode/configuring-indicators.html",
+      "title": "Configuring Indicators on Charts",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/aftu4k6qt3hebqsjy52h7dkn",
+      "archive_file": "help/strategies/strategies.html",
+      "title": "Strategies",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/xe596bwoqppe4hz8vgt3z10b",
+      "archive_file": "help/strategies/create-strategy.html",
+      "title": "Create Strategy",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/pfgdsjkva1zd65ika53eyrwk",
+      "archive_file": "help/strategies/equity-strategy.html",
+      "title": "Equity Strategy",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ugy6q4hbgv7m9wg8029l63fo",
+      "archive_file": "help/strategies/execution-tab.html",
+      "title": "Execution Tab",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/vuyk3hrzhwveqmtul6il3ge3",
+      "archive_file": "help/strategies/options-strategy.html",
+      "title": "Options Strategy",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ja5dz8dtnihxkpm4kdfc7oal",
+      "archive_file": "help/strategies/underlying-based-options.html",
+      "title": "Underlying Based Options Strategy",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/bwedmi1in5ihbcblhte3l5t4",
+      "archive_file": "help/strategies/time-based-options.html",
+      "title": "Time Based Options Strategy",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/so1lyaw78vacnyw7w58b9d03",
+      "archive_file": "help/strategies/strike-selection.html",
+      "title": "Strike Selection for Options Strategy",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/oz1hmyycpeflzqlyyupflgmb",
+      "archive_file": "help/strategies/payoff-graph.html",
+      "title": "Payoff Graph",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/r2yux4ial3qepa1tlhz688db",
+      "archive_file": "help/strategies/payoff-graph-metrics.html",
+      "title": "Key Metrics of the Payoff Graph",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/eh2wi3mumu9iea27o8qftqat",
+      "archive_file": "help/strategies/what-is-backtest.html",
+      "title": "What is Backtest?",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/sa3dovzi8dbl5rn7m7labku8",
+      "archive_file": "help/strategies/key-performance-metrics.html",
+      "title": "Key Performance Metrics",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/sr14clgb6sdo2ny2q21b8isb",
+      "archive_file": "help/strategies/daily-monthly-returns.html",
+      "title": "Daily and Monthly Returns",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/tucjl1gvg3groj0xv1q5cyl9",
+      "archive_file": "help/strategies/transaction-details.html",
+      "title": "What are Transaction Details?",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/imz40d92sish0tgig1prdfiz",
+      "archive_file": "help/strategies/backtest-assumptions.html",
+      "title": "Backtest Assumptions",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/fszore8axs122z4n7hn7lkfb",
+      "archive_file": "help/strategies/backtest-errors.html",
+      "title": "Backtest Error Messages",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/yz0rnnn3d6609r0g0xrhb67m",
+      "archive_file": "help/strategies/trading-charges.html",
+      "title": "Trading Charges",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/p8p0rdtg1pq6v3oe2ji7uvnt",
+      "archive_file": "help/scanners/what-are-scanners.html",
+      "title": "What are Scanners?",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/tffynisxe4s1fe7h84wfsun8",
+      "archive_file": "help/scanners/why-use-scanners.html",
+      "title": "Why Use Scanners?",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/fn2gx7xweb98jt6xek2p89yg",
+      "archive_file": "help/scanners/create-scanner.html",
+      "title": "Create Scanner",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/dujfreikb8f2b355218xflud",
+      "archive_file": "help/scanners/my-scanners.html",
+      "title": "My Scanners",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/bki99lk6d0j7xs9lrj1f6sbh",
+      "archive_file": "help/scanners/scanner-alerts.html",
+      "title": "Scanner Alerts",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/w1fv10mpf5jz6z3jybf8nzuz",
+      "archive_file": "help/scanners/advance-create-scanners.html",
+      "title": "Advance Create: Scanners",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/wiuqecaa5pue8wv2qqwn0e43",
+      "archive_file": "help/advance-create/math-operators.html",
+      "title": "Math Operators & Functions",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/gyazemxw74t8urirmc9c9ifj",
+      "archive_file": "help/advance-create/advanced-create.html",
+      "title": "Advanced Create",
+      "type": "help-article",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/",
+      "archive_file": "help/index.html",
+      "title": "Streak Help home",
+      "type": "help-index",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/xtzb4bbezlfwz39n9fj4uhwm",
+      "archive_file": "help/faq.html",
+      "title": "Why did my order get rejected ?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ixngthse7mdkgsxrrogr92xy",
+      "archive_file": "help/faq.html",
+      "title": "Can I log in with multiple accounts on Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/nirltk6qz1lr6wls66jtyv44",
+      "archive_file": "help/faq.html",
+      "title": "What is the significance of R1, R2, R3, and S1, S2, S3?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/m9knflf8pq418jyqb18aq30l",
+      "archive_file": "help/faq.html",
+      "title": "I can't find commodity contracts on Streak. Why?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/s6u88q5uq7laclgpzux1hcy7",
+      "archive_file": "help/faq.html",
+      "title": "Are there any charges for using the Streak platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/y2lo4294ydq3neuwdtdegy45",
+      "archive_file": "help/faq.html",
+      "title": "Can I trade currency pairs on the Streak platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/gkthhactr9xcj6105u7nwewd",
+      "archive_file": "help/faq.html",
+      "title": "Is it secure to log in to Streak with my Kite credentials?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/la3jjnwssls71a07puxxhflq",
+      "archive_file": "help/faq.html",
+      "title": "How to avail margin benefits while trading in options contracts in Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ilhvfy2r7zivr5ylr3bb6ye0",
+      "archive_file": "help/faq.html",
+      "title": "Can I automate my trades using Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/e8x4gnjr159iwpa48lucwh6a",
+      "archive_file": "help/faq.html",
+      "title": "Can I create my own watchlists and place trades directly from the dashboard?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/t0en438acdncy8ig65pl09gf",
+      "archive_file": "help/faq.html",
+      "title": "I can't find period min and period max functions on Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ekkmu5uzwgwwa973eeqya9ni",
+      "archive_file": "help/faq.html",
+      "title": "How do I log in to Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/h7nptcdw68d1a8usqfkldom7",
+      "archive_file": "help/faq.html",
+      "title": "Can I use Streak if my demat account is with a broker other than Zerodha?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/e66dk8ottx6iphzt2n8augxi",
+      "archive_file": "help/faq.html",
+      "title": "What are technicals, and are they calculated in real time?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/wcyaguzrnqavp82hu2d0xxeu",
+      "archive_file": "help/faq.html",
+      "title": "How many entry and exit conditions can be added in a strategy?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/qm9s724jvyzdq115l3ce7wuk",
+      "archive_file": "help/faq.html",
+      "title": "Can I create scanner conditions on Weekly and Monthly timeframes in Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/xobvuqy8oqhs0ylml95x0bwj",
+      "archive_file": "help/faq.html",
+      "title": "Why am I seeing the error \"At least one condition must use the base timeframe\"?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/viyffgenvqumob78kx2vyn94",
+      "archive_file": "help/faq.html",
+      "title": "Do you provide APIs to access your screeners and strategies ?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/j9ol6rt5o010kmpmac3uh9et",
+      "archive_file": "help/faq.html",
+      "title": "How frequently do live scanner results update?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/o2icipegxzppazmru8ostoef",
+      "archive_file": "help/faq.html",
+      "title": "Can I use 3 min and 5 min candle intervals in the strategy inputs?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ntrbv5yhn7yxv9tda9msc46d",
+      "archive_file": "help/faq.html",
+      "title": "How do I pause a scanner?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/xe0ksz4wxrcabkko6xcd8tt0",
+      "archive_file": "help/faq.html",
+      "title": "Does streak provide any additional leverage for my trades?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/tg71zwoffx4zczh8trps92eu",
+      "archive_file": "help/faq.html",
+      "title": "Can I use my custom watchlist for scanners and strategies?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/xpnuox20hobq52pedxt16jst",
+      "archive_file": "help/faq.html",
+      "title": "What is the Live Backtest section?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/iq2x9brgkxbzbd2ssswdvgay",
+      "archive_file": "help/faq.html",
+      "title": "Where can I view my holdings?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/sqmfgcyr7hwb3y25fkfh94pa",
+      "archive_file": "help/faq.html",
+      "title": "What are Discover Scanners, and how can I use them?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/se8iyu81gm98k1pu9anum9kl",
+      "archive_file": "help/faq.html",
+      "title": "What is the Live Scanners tab?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/q6iyeqmd1hccdlf3r6dx53jc",
+      "archive_file": "help/faq.html",
+      "title": "How can I create my own watchlist?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/bpx35huzlan2tv9orfq6gjnw",
+      "archive_file": "help/faq.html",
+      "title": "How do I create my own scanner?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/liiixnfqki85uhqhbopipd6a",
+      "archive_file": "help/faq.html",
+      "title": "How do I log out of the platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/tvn5t2x0syf1f9zjeaob3xxz",
+      "archive_file": "help/faq.html",
+      "title": "How do I take a scanner live in Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/nsrmmknd3rncu0aa5c6a1euv",
+      "archive_file": "help/faq.html",
+      "title": "How many stocks can I add to one watchlist?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/sv8l9q819f7oka8kbeahb64p",
+      "archive_file": "help/faq.html",
+      "title": "What does the RSI(14) value signify?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/bveyng9ssjyw5mhdysi9c55z",
+      "archive_file": "help/faq.html",
+      "title": "How multiple timeframes work in backtest?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/tw24c89dpca2c5otluagukmn",
+      "archive_file": "help/faq.html",
+      "title": "I can't find some math functions like addition(+), subtraction (-), multiplication(*), Division(/)",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/urlqwne6fr61ntgykqr27wkj",
+      "archive_file": "help/faq.html",
+      "title": "I am using Multi-timeframes with Nth candle and Previous N candle condition but my scanner results are not matching",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/boaczsurvhsz1d9hztb0jmve",
+      "archive_file": "help/faq.html",
+      "title": "Which is the most profitable strategies and scanners on streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/l9j9k560rvqifmpgvbh1c82l",
+      "archive_file": "help/faq.html",
+      "title": "I am unable to run backtest on options contracts?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/nzut2h6ds5070aelhy04u0d5",
+      "archive_file": "help/faq.html",
+      "title": "Why am I unable to add NSDL stock on the Streak platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/hgf9tsysfms8tvlpicbaub7l",
+      "archive_file": "help/faq.html",
+      "title": "Can I use Streak on mobile?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/vldld81w8ywucu7i7040aa1i",
+      "archive_file": "help/faq.html",
+      "title": "My stop loss got triggered even though I don't see the price reaching my stop level on the chart?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/fr3jgo77twtv520rgzd6i7ni",
+      "archive_file": "help/faq.html",
+      "title": "Difference betweeen \"crosses above\" and \"higher than\" comparator",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/exshxnr63rumuuccdtp0f0ax",
+      "archive_file": "help/faq.html",
+      "title": "Can I trade BSE-listed stocks?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/vbgeqlecn8knaiw9ck8l2qsd",
+      "archive_file": "help/faq.html",
+      "title": "How to add \"and\" and \"or\" condition in the same Strategy?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/da7nay9u2kdm1visb5e5zai1",
+      "archive_file": "help/faq.html",
+      "title": "Does Streak support Margin trading facility? Can I place orders using MTF ?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/cmun5e4no1to4l7tzyvr3rds",
+      "archive_file": "help/faq.html",
+      "title": "When are entry conditions evaluated when using two different timeframes in Options Trader mode?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/w3g5lf23zsl3jyetr6aqy20n",
+      "archive_file": "help/faq.html",
+      "title": "How to share my Strategy and scanners with others?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/zuhs23mia62hjq5cscnrxeed",
+      "archive_file": "help/faq.html",
+      "title": "Are my privately created strategies and scanners secure?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/iel46xraxtufutqo3f73eb7k",
+      "archive_file": "help/faq.html",
+      "title": "How many scanners can I take live at any given point in time?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/n564koqcc0vg8m5mtka3wqvl",
+      "archive_file": "help/faq.html",
+      "title": "Can I place orders more than the freeze limit on Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/fpbo8ptx64940b5koaovuklc",
+      "archive_file": "help/faq.html",
+      "title": "I got a trigger post 3.30 pm based on my Strategy setup. Can I place the orders ?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/n99aufr4zsfqyqvugaiedefr",
+      "archive_file": "help/faq.html",
+      "title": "I have closed my position but can still see my P&L running in the live strategies page?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/wtbu1t4t6frfyaqt6ipmwqny",
+      "archive_file": "help/faq.html",
+      "title": "Why there is a mismatch in entries in backtest and notification based trading?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ddhcyexno68pzlhybneib3h0",
+      "archive_file": "help/faq.html",
+      "title": "Can I get call support for my query?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ks8tvyn620qqd1y031an8bv2",
+      "archive_file": "help/faq.html",
+      "title": "I had set the combined stop loss as Rs 1000 but I can see that my loss is more than the amount set?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/j19stda7khexceoyw38hbxv8",
+      "archive_file": "help/faq.html",
+      "title": "What is the difference between Equity trader and Options trader?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/doe6tejb3u04kl1ervsiobfa",
+      "archive_file": "help/faq.html",
+      "title": "Does the past performance of a discover strategy guarantee similar results in the future?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/mxit0tbrp4eshqmy81bky754",
+      "archive_file": "help/faq.html",
+      "title": "I have a trading idea in mind and want to replicate it on the Streak. How to get support on this?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/kh8gfd5sx4s60dje5o9zln77",
+      "archive_file": "help/faq.html",
+      "title": "I don't see this particular indicator on the Streak platform. How to get it on the platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/lumxubfpkincw89hmstqjl60",
+      "archive_file": "help/faq.html",
+      "title": "How to add Heikin Ashi candlestick to my strategies and scanners?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/mnnrtxi8l76jyz1x4trzdcsw",
+      "archive_file": "help/faq.html",
+      "title": "How much margin or leverage is provided by Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/aw9jfdp2j218picamdzoe0uf",
+      "archive_file": "help/faq.html",
+      "title": "Does Streak support After market orders?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/vckddbca8ngrrdoa224eg4xv",
+      "archive_file": "help/faq.html",
+      "title": "What are discover strategies? How to use them?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/pb3019ik1h7z3izmzdqckzu6",
+      "archive_file": "help/faq.html",
+      "title": "Does Streak support Renko charts?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/d6vkbodone0hsip7dbikgu3n",
+      "archive_file": "help/faq.html",
+      "title": "How does Streak generate signals on my input conditions?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/vrcqph19t8ghx7ess3fx64fl",
+      "archive_file": "help/faq.html",
+      "title": "My stop loss got hit even though the price didn't reach the level? Why?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/m2ggix0dgfykw0h0nre6faa2",
+      "archive_file": "help/faq.html",
+      "title": "What does EN, EX and SO depicts on the chart?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/u35mikvpcigwrd72k6bonzmd",
+      "archive_file": "help/faq.html",
+      "title": "Will Streak square off my MIS position if my target profit or stop loss is not triggered?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/qwg1xp15ppb07r4yvbjwjwxi",
+      "archive_file": "help/faq.html",
+      "title": "What is latency on the Streak platform for signal generation?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/w6fsx9ngbkv5h9qyy2izbicy",
+      "archive_file": "help/faq.html",
+      "title": "How does Streak manage target profit and stop loss?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/uzi0iv5zi5ka7f5a5hdjkab0",
+      "archive_file": "help/faq.html",
+      "title": "I can't see my strategies and scanners that were created in the older version of Streak in the new platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/thg2xwteyxqjk07l5uhcibc6",
+      "archive_file": "help/faq.html",
+      "title": "I can't find dynamic contract feature in the new Streak platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/v9z15qqr7lcdikfzw9cts8mv",
+      "archive_file": "help/faq.html",
+      "title": "Why my MIS strategy didn't trigger post 3.20 pm?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/sdaoxgi4p6ix5x3nnyjgy7pj",
+      "archive_file": "help/faq.html",
+      "title": "Why do scanner results sometimes show stocks that currently do not match the configured % change condition?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/i2q46087w17j03i10lcub09w",
+      "archive_file": "help/faq.html",
+      "title": "How does Multi-Timeframe (MTF) scanning work?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/r2t19xgppw7t8qid2hk854a9",
+      "archive_file": "help/faq.html",
+      "title": "Can I create a scanner using only a higher timeframe?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/n20koudvfiv6unhc2qted9uf",
+      "archive_file": "help/faq.html",
+      "title": "How many positions I can deploy on the Streak platform?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/v70f16wex8t3r3l7tij5k2b1",
+      "archive_file": "help/faq.html",
+      "title": "What is the combined stop loss and target profit feature?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/t5pcwnnhfe8hrh7cdthd2984",
+      "archive_file": "help/faq.html",
+      "title": "Does Streak support virtual trading ?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/dfzwhqnyk5kblnrzwy0292k1",
+      "archive_file": "help/faq.html",
+      "title": "Which browser does Streak work best on?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/algc75f86kmz61vy2wiexdc5",
+      "archive_file": "help/faq.html",
+      "title": "What does \"Live\" image on dashboard indicate?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/teot30k90e9qlbyagdw4b80s",
+      "archive_file": "help/faq.html",
+      "title": "What does ATM, ATM 1 and ATM -1 in ATM based strike selection denotes?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/mjhzk26uwy2pmwdhj536r8m1",
+      "archive_file": "help/faq.html",
+      "title": "I only want to scan a single timeframe. Do I need MTF?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/m59fl457tk69kfgrne4guyxh",
+      "archive_file": "help/faq.html",
+      "title": "Why doesn't the scanner return results for EMA(50) on the Monthly timeframe in MTF mode?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/dhtto3xxaeeznbkfjmf8tygn",
+      "archive_file": "help/faq.html",
+      "title": "Why does increasing the EMA period affect scanner results on higher timeframes?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/s0z62rroc7w2y2cf8goicku3",
+      "archive_file": "help/faq.html",
+      "title": "How does Streak evaluate Weekly Timeframe conditions in MTF?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/sjo49n4oc8rwldbqky97svxm",
+      "archive_file": "help/faq.html",
+      "title": "Will Streak monitor the Target Profit for a partially filled order?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/lvfdz7y6li6q37v3eepmcnmb",
+      "archive_file": "help/faq.html",
+      "title": "Why are Target Profit and Stop Loss not monitored for partially filled orders?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/cmv2zq3m8c9jk2mourpsbtqy",
+      "archive_file": "help/faq.html",
+      "title": "Is Kite Connect required for Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/tug2ls7sv00f01era34x4f6k",
+      "archive_file": "help/faq.html",
+      "title": "Do I need separate trading credentials for Streak?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/hzf1m5g2hi1mkxbtc1ehj838",
+      "archive_file": "help/faq.html",
+      "title": "What is the backtest square-off time for F&O stocks?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/yrioxa1d9cjf5qu41f86hcja",
+      "archive_file": "help/faq.html",
+      "title": "What is the backtest square-off time for Futures contracts?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/ejnu7smyka178b65wmpkbjpk",
+      "archive_file": "help/faq.html",
+      "title": "Does the backtest square-off time depend on the instrument?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://help.streak.tech/aq43z20dypj4jhzedxtsv4bb",
+      "archive_file": "help/faq.html",
+      "title": "Why is the square-off time set at 2:15 PM for the 1-hour timeframe for F&O stocks?",
+      "type": "faq-index-entry (full text via downloader/seeds.txt)",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/notice",
+      "archive_file": "notice.html",
+      "title": "Discontinuation Notice",
+      "type": "main-page",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/terms",
+      "archive_file": "terms.html",
+      "title": "Terms of Use",
+      "type": "main-page",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/privacy",
+      "archive_file": "privacy.html",
+      "title": "Privacy Policy",
+      "type": "main-page",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/disclosure",
+      "archive_file": "disclosure.html",
+      "title": "Risk Disclosure",
+      "type": "main-page",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/",
+      "archive_file": "index.html",
+      "title": "Homepage",
+      "type": "main-page",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/login",
+      "archive_file": "login.html",
+      "title": "Login with Kite",
+      "type": "main-page",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "https://www.streak.tech/dashboard",
+      "archive_file": "dashboard.html",
+      "title": "Dashboard (login-gated; reconstruction + capture guide)",
+      "type": "login-gated-app",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "(your logged-in session)",
+      "archive_file": "your-data.html",
+      "title": "Your data export guide",
+      "type": "guide",
+      "captured": "2026-12-08"
+    },
+    {
+      "original_url": "(index)",
+      "archive_file": "sitemap.html",
+      "title": "Sitemap",
+      "type": "index",
+      "captured": "2026-12-08"
+    }
+  ]
+}

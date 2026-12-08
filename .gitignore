@@ -1,0 +1,5 @@
+# Downloaded mirrors and login sessions must never be committed/shared
+mirror/
+cookies.txt
+*.cookies.txt
+__pycache__/
