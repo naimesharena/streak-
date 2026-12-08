@@ -195,6 +195,87 @@ def _utf8_console():
             pass
 
 
+def resolve_token_path(raw) -> Path:
+    """Find token.json reliably: as given (relative to the folder the
+    process runs in), else in the PROJECT ROOT. PyCharm right-click runs
+    and config runs can have different working folders -- the saved
+    login always lives in the project root (login_and_save ROOT)."""
+    if not raw:
+        return ROOT / "token.json"
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    if p.exists():
+        return p.resolve()
+    root_p = ROOT / p
+    return root_p if root_p.exists() else root_p
+
+
+def token_summary(token_path) -> dict:
+    """Safe diagnostic summary of token.json: counts/domains/key NAMES only,
+    never cookie or token VALUES. Usable by --check-login and at startup."""
+    p = Path(token_path) if token_path else ROOT / "token.json"
+    if not p.exists():
+        return {"found": False, "path": str(p), "usable": False}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        return {"found": True, "path": str(p), "usable": False, "error": f"unreadable token.json ({e})"}
+    cookies = data.get("cookies") or [] if isinstance(data, dict) else []
+    now = time.time()
+    def _exp(c):
+        try:
+            return float(c.get("expires") or 0)
+        except Exception:
+            return 0.0
+    streak = [c for c in cookies if "streak.tech" in str(c.get("domain") or "")]
+    usable_streak = [c for c in streak if _exp(c) <= 0 or _exp(c) > now]
+    ls = data.get("local_storage") or {} if isinstance(data, dict) else {}
+    return {
+        "found": True, "path": str(p), "usable": bool(usable_streak or ds.find_auth_value(data)),
+        "saved_at": data.get("saved_at", "") if isinstance(data, dict) else "",
+        "saved_url": data.get("url", "") if isinstance(data, dict) else "",
+        "cookie_count": len(cookies), "streak_cookie_count": len(streak),
+        "usable_streak_cookies": len(usable_streak),
+        "expired_count": sum(1 for c in cookies if 0 < _exp(c) <= now),
+        "domains": sorted({str(c.get("domain")) for c in cookies if c.get("domain")}),
+        "local_storage_keys": sorted(str(k) for k in ls.keys()) if isinstance(ls, dict) else [],
+        "has_auth_token": bool(ds.find_auth_value(data)),
+    }
+
+
+def print_token_summary(token_path):
+    s = token_summary(token_path)
+    if not s["found"]:
+        print(f"[login] token.json NOT FOUND at {s['path']}")
+        print("[login] Run PyCharm config 1 (Login and Save Token) first -- it saves token.json in the project root.")
+        return s
+    if s.get("error"):
+        print(f"[login] {s['error']} at {s['path']}")
+        return s
+    print(f"[login] token.json: {s['path']} (saved {s['saved_at'] or '?'}, from {s['saved_url'] or '?'})")
+    print(f"[login] cookies: {s['cookie_count']} total, {s['streak_cookie_count']} for streak.tech "
+          f"({s['usable_streak_cookies']} not expired, {s['expired_count']} expired); "
+          f"localStorage keys: {', '.join(s['local_storage_keys']) or 'none'}; "
+          f"auth token present: {'yes' if s['has_auth_token'] else 'no'}")
+    if not s["usable"]:
+        print("[login] WARNING: no usable streak.tech login cookie/token in this file -- "
+              "the site will show the login/home page. Re-run config 1 and login again.")
+    return s
+
+
+def redirected_to_login(url: str) -> bool:
+    """True if the browser ended on the marketing home page or a login page
+    instead of an app page (saved session not accepted)."""
+    if not (url or "").strip():
+        return False  # transient/unknown -- never abort on an empty URL
+    try:
+        path = urllib.parse.urlparse(url).path.lower()
+    except Exception:
+        return False
+    return "/login" in path or path in ("", "/")
+
+
 def storage_state_from_token(token_path: Path) -> dict | None:
     """token.json (our format) -> Playwright storage_state dict."""
     try:
@@ -202,15 +283,27 @@ def storage_state_from_token(token_path: Path) -> dict | None:
     except Exception:
         return None
     cookies = []
+    now = time.time()
     for c in data.get("cookies") or []:
+        if not isinstance(c, dict) or not str(c.get("name") or ""):
+            continue
+        try:
+            exp = float(c.get("expires") or -1)
+        except Exception:
+            exp = -1
+        if 0 < exp <= now:  # expired session cookie -- Playwright/site will reject it
+            continue
+        ss = c.get("sameSite") or "Lax"
+        if ss not in ("Strict", "Lax", "None"):
+            ss = "Lax"
         cookies.append({
-            "name": c.get("name", ""), "value": c.get("value", ""),
+            "name": str(c.get("name")), "value": str(c.get("value") or ""),
             "domain": c.get("domain") or ".streak.tech",
             "path": c.get("path") or "/",
-            "expires": float(c.get("expires") or -1) or -1,
+            "expires": exp if exp > 0 else -1,
             "httpOnly": bool(c.get("httpOnly", False)),
             "secure": bool(c.get("secure", True)),
-            "sameSite": c.get("sameSite") or "Lax",
+            "sameSite": ss,
         })
     origins = []
     ls = data.get("local_storage") or {}
@@ -219,7 +312,7 @@ def storage_state_from_token(token_path: Path) -> dict | None:
         origin = f"{_u.scheme}://{_u.netloc}"
         origins.append({"origin": origin,
                         "localStorage": [{"name": str(k), "value": str(v)} for k, v in ls.items()]})
-    return {"cookies": cookies, "origins": origins} if cookies else None
+    return {"cookies": cookies, "origins": origins} if (cookies or origins) else None
 
 
 def is_api_response(url: str, ctype: str) -> bool:
@@ -321,7 +414,8 @@ def browser_mode(args) -> str:
 def prepare_state(args, token_path):
     """Saved Playwright login from token.json; auto-opens the one-time
     Kite login (login_and_save) only if there is no usable token."""
-    state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
+    token_path = resolve_token_path(str(token_path)) if token_path else resolve_token_path(None)
+    state = storage_state_from_token(token_path) if token_path.exists() else None
     if not state and getattr(args, "auto_login", True) and las is not None:
         print("[auto-login] No usable token.json found -- opening the login ONCE.")
         print("[auto-login] Type your Kite password/PIN in that browser window. "
@@ -429,6 +523,26 @@ def run_manual(args, token_path: Path | None) -> int:
                 page.wait_for_timeout(1500)
             except Exception:
                 pass
+        # Did the site accept the saved login? Bounce to home/login = NO.
+        warned_login = False
+        try:
+            page.wait_for_timeout(2500)
+            if redirected_to_login(page.url):
+                warned_login = True
+                print("!" * 70)
+                print("[login] WARNING: saved login was NOT accepted -- the site sent this")
+                print(f"[login] browser to the home/login page ({page.url}) instead of the dashboard.")
+                print("[login] Usual reasons: Kite/Streak session in token.json expired")
+                print("[login] (sessions expire regularly), or token.json was saved before")
+                print("[login] login fully finished, or the wrong token.json was found")
+                print("[login] (see [login] token.json: ... line above).")
+                print("[login] WHAT TO DO NOW: login with Kite manually IN THIS BROWSER")
+                print("[login] WINDOW, then click your pages -- recording continues and a")
+                print("[login] fresh token.json is saved when you finish. Or press ENTER,")
+                print("[login] re-run PyCharm config 1 (Login and Save Token), then 2b again.")
+                print("!" * 70)
+        except Exception:
+            pass
         last_url, last_hash, last_snap = "", "", 0.0
         while not stop.is_set():
             flushed, n = flush_responses(responses, flushed, out, by_url,
@@ -442,6 +556,16 @@ def run_manual(args, token_path: Path | None) -> int:
             except Exception:
                 break
             now = time.time()
+            if cur and redirected_to_login(cur):
+                if not warned_login:
+                    warned_login = True
+                    print(f"[manual] At home/login page ({cur}) -- login manually in this browser, "
+                          "then click your pages; recording starts after login. Login page itself is not saved.")
+                try:
+                    page.wait_for_timeout(700)
+                except Exception:
+                    break
+                continue
             if cur and cur != last_url:
                 u, h = snapshot_page(page, out, by_url, args.extra_host)
                 if u:
@@ -535,6 +659,12 @@ def run_browser(args, token_path: Path | None) -> int:
                     page.wait_for_timeout(1500)
                 except Exception:
                     continue
+            if redirected_to_login(page.url):
+                print(f"[login] Saved login NOT accepted: {url} redirected to {page.url} (home/login page).")
+                print("[login] Session expired or token.json saved too early. Re-run PyCharm config 1 "
+                      "(Login and Save Token), login fully, then run --auto again. "
+                      "Tip: `python3 tools/download_after_login.py --check-login` shows what is in token.json.")
+                break
             # 1) snapshot BEFORE auto-clicks, saved under the requested URL
             found: list[str] = []
             base = url
@@ -633,22 +763,30 @@ def main(argv=None) -> int:
     ap.add_argument("--user-agent", default="Mozilla/5.0 (compatible; streak-after-login/1.0)")
     ap.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--extra-host", action="append", default=[])
+    ap.add_argument("--check-login", action="store_true", help="only check token.json (file found? how many streak cookies? expired? auth token?) and exit -- prints NO secret values")
     args = ap.parse_args(argv)
     if args.start_url:
         args.start = args.start_url
 
-    token_path = Path(args.token) if args.token else None
+    token_path = resolve_token_path(args.token)
     cookies = ds.load_cookies(args.cookies, None)
     auth_headers = {}
     if token_path and token_path.exists():
         cookies.update(ds.load_cookies_from_token(str(token_path)))
         auth_headers = ds.load_auth_header(str(token_path))
+    if args.check_login:
+        s = print_token_summary(token_path)
+        print("[check-login] usable saved login: YES" if s.get("usable") else
+              "[check-login] usable saved login: NO -- re-run config 1 (Login and Save Token), "
+              "wait until it prints 'Saved ...token.json', then run this check again.")
+        return 0 if s.get("usable") else 2
     mode = browser_mode(args)
     if mode == "static":
         if not cookies and not auth_headers:
             print("[login] no token.json/cookies found -- static mode will only get public pages. "
                   "Run login_and_save.py first (PyCharm config 1).")
         return run_static(args, cookies, auth_headers)
+    print_token_summary(token_path)
     if mode == "auto":
         return run_browser(args, token_path)
     return run_manual(args, token_path)

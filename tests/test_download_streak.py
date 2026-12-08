@@ -574,3 +574,85 @@ class TestManualRecordingMode(unittest.TestCase):
             self.assertEqual((idx2, saved2), (4, 0))
             saved_files = [p for p in out.rglob("*") if p.is_file()]
             self.assertTrue(any("strategies" in str(p) for p in saved_files))
+
+
+class TestSavedLoginNotAccepted(unittest.TestCase):
+    """User report: after saved login, download_after_login showed the
+    streak.tech home/login page. Causes to guard: token.json not found
+    (wrong working folder), expired cookies, login saved too early
+    during OAuth redirect. Tool must diagnose WITHOUT printing secrets."""
+
+    def test_token_summary_and_check_login(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal, time as _time, json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "token.json"
+            p.write_text(_json.dumps({
+                "saved_at": "2026-12-08T10:00:00+0530", "url": "https://www.streak.tech/dashboard",
+                "cookies": [
+                    {"name": "session", "value": "SECRETVAL", "domain": ".streak.tech", "expires": _time.time() + 3600},
+                    {"name": "old", "value": "SECRET2", "domain": ".streak.tech", "expires": 1000},
+                    {"name": "x", "value": "y", "domain": "www.google.com", "expires": 0},
+                ],
+                "local_storage": {"token": "SECRETVAL"},
+            }), encoding="utf-8")
+            s = dal.token_summary(p)
+            self.assertTrue(s["found"] and s["usable"])
+            self.assertEqual(s["streak_cookie_count"], 2)
+            self.assertEqual(s["usable_streak_cookies"], 1)
+            self.assertEqual(s["expired_count"], 1)
+            self.assertTrue(s["has_auth_token"])
+            self.assertNotIn("SECRETVAL", str(s))  # summary must never leak values
+            self.assertEqual(dal.main(["--check-login", "--token", str(p)]), 0)
+            self.assertEqual(dal.main(["--check-login", "--token", str(Path(tmp) / "missing.json")]), 2)
+
+    def test_resolve_token_path_prefers_existing_then_root(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        self.assertEqual(dal.resolve_token_path(None), dal.ROOT / "token.json")
+        abs_p = Path("/tmp/somewhere/token.json")
+        self.assertEqual(dal.resolve_token_path(str(abs_p)), abs_p)
+        missing = dal.resolve_token_path("token.json")
+        self.assertTrue(str(missing).endswith("token.json"))
+        self.assertEqual(missing.parent, dal.ROOT)  # falls back to project root, not CWD
+
+    def test_redirected_to_login(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        self.assertTrue(dal.redirected_to_login("https://www.streak.tech/"))
+        self.assertTrue(dal.redirected_to_login("https://www.streak.tech/login"))
+        self.assertTrue(dal.redirected_to_login("https://www.streak.tech"))
+        self.assertFalse(dal.redirected_to_login("https://www.streak.tech/dashboard"))
+        self.assertFalse(dal.redirected_to_login("https://www.streak.tech/dashboard/strategies"))
+        self.assertFalse(dal.redirected_to_login(""))
+
+    def test_storage_state_skips_expired_and_allows_ls_only(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal, time as _time, json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "token.json"
+            p.write_text(_json.dumps({"url": "https://www.streak.tech/dashboard", "cookies": [
+                {"name": "old", "value": "v", "domain": ".streak.tech", "expires": 1000},
+                {"name": "", "value": "v", "domain": ".streak.tech", "expires": _time.time() + 99},
+                {"name": "s", "value": "v", "domain": ".streak.tech", "expires": _time.time() + 99, "sameSite": "Bogus"},
+            ], "local_storage": {}}), encoding="utf-8")
+            st = dal.storage_state_from_token(p)
+            self.assertEqual([c["name"] for c in st["cookies"]], ["s"])
+            self.assertEqual(st["cookies"][0]["sameSite"], "Lax")  # normalized
+            p.write_text(_json.dumps({"url": "https://www.streak.tech/dashboard", "cookies": [],
+                                     "local_storage": {"token": "t"}}), encoding="utf-8")
+            st2 = dal.storage_state_from_token(p)
+            self.assertIsNotNone(st2)  # localStorage-only login is still a state
+            self.assertEqual(st2["origins"][0]["localStorage"][0]["value"], "t")
+
+    def test_login_save_waits_until_login_button_gone(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import login_and_save as ls
+        class FakePage:
+            def __init__(self, text): self.text = text
+            def evaluate(self, script): return self.text
+        self.assertTrue(ls.page_shows_login(FakePage("Welcome Login with Kite to continue")))
+        self.assertFalse(ls.page_shows_login(FakePage("Dashboard Holdings Strategies")))
+        src = (Path(__file__).resolve().parent.parent / "tools" / "login_and_save.py").read_text(encoding="utf-8")
+        self.assertIn("page_shows_login(page)", src)
+        self.assertIn("wait_for_timeout(3000)", src)  # settle delay before capturing cookies

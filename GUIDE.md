@@ -430,6 +430,7 @@ After 10 Dec 2026, 4 PM this data is permanently deleted by Streak.
 |---|---|
 | `python3: command not found` | Install Python (Step 1); Windows try `py` instead of `python3` |
 | Download shows only login page / marketing homepage | Cookies missing/expired → re-login + re-export (Steps 2–3), same day; check you used `--cookies cookies.txt` |
+| After saved login, `download_after_login.py` opens streak.tech **home/login page** instead of dashboard | The saved session in `token.json` was **not accepted** (Kite sessions expire regularly; or token was saved before login fully finished; or wrong `token.json` folder). Fix: run `python3 tools/download_after_login.py --check-login` (safe: prints counts/dates only, no secret values). If it says NOT FOUND → you ran from the wrong folder / config 1 did not finish — run config **1** again and wait for `✓ Saved ...token.json`. If cookies show expired → login again in config 1. Then run 2b again. In manual mode you can also just login with Kite **inside the 2b browser window** itself — recording starts after login and a fresh token is saved at the end |
 | Many `failed` / timeout errors | Check internet; increase `--timeout 60`; slow down with `--delay 0.5`; re-run (resume retries missing) |
 | A page/menu is missing | Increase depth: `--max-depth 10`; add `--render`; start from that page with `--seed <url>`; check `manifest.json` → `discovered_from` |
 | `--render` says Playwright not available | `pip install playwright && playwright install chromium` (optional — static mode still works) |

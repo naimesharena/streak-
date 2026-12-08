@@ -104,6 +104,17 @@ def save_login_files(cookies: list[dict], url: str = "",
     return token_path, cookies_path
 
 
+def page_shows_login(page) -> bool:
+    """True if the visible page still shows a 'Login with Kite' button --
+    guards against saving too early during the OAuth redirect, when the
+    URL already says /dashboard but the session cookie/token is not set yet."""
+    try:
+        text = page.evaluate("() => document.body ? document.body.innerText.slice(0, 4000) : ''") or ""
+    except Exception:
+        return False
+    return "login with kite" in text.lower()
+
+
 def looks_logged_in(url: str, cookies: list[dict]) -> bool:
     """Heuristic: on an app path (not the marketing/login page) with cookies."""
     u = (url or "").lower()
@@ -152,9 +163,9 @@ def run_browser(url: str, timeout: int, out_dir: Path) -> int:
             try:
                 cur = page.url
                 cookies = ctx.cookies()
-                if looks_logged_in(cur, cookies):
+                if looks_logged_in(cur, cookies) and not page_shows_login(page):
                     stable = stable + 1 if cur == last_url else 0
-                    if stable >= 2:  # same app URL twice in a row (~4s)
+                    if stable >= 3:  # same app URL ~6s, no Login button visible
                         print(f"[save] Dashboard detected ({cur}) -- auto-saving login…")
                         break
                 else:
@@ -170,6 +181,11 @@ def run_browser(url: str, timeout: int, out_dir: Path) -> int:
             print("Tip: login in the browser, then press Enter in this console.")
             browser.close()
             return 1
+        # let the app finish storing its token/cookies after detection
+        try:
+            page.wait_for_timeout(3000)
+        except Exception:
+            time.sleep(3)
         final_url = page.url
         try:
             cookies = ctx.cookies()
@@ -180,7 +196,9 @@ def run_browser(url: str, timeout: int, out_dir: Path) -> int:
         browser.close()
 
     tp, cp = save_login_files(cookies, final_url, local, session, out_dir)
-    print(f"✓ Saved {tp}  ({len(cookies)} cookies)")
+    _domains = sorted({str(c.get("domain")) for c in cookies if isinstance(c, dict) and c.get("domain")})
+    print(f"✓ Saved {tp}  ({len(cookies)} cookies, domains={_domains}, "
+          f"localStorage keys={sorted((local or {}).keys())})")
     print(f"✓ Saved {cp}")
     print("Next (PyCharm: run download_streak.py with parameters):")
     print("  python3 tools/download_streak.py https://www.streak.tech/dashboard "
