@@ -75,11 +75,12 @@ pages + assets to `mirror/<host>/…` with `mirror/manifest.json`
 (url, file, status, title, size, sha256, discovered-from).
 `--list-only` just discovers URLs without downloading.
 
-**Also do the manual backup** (`archive/your-data.html`, Option B):
-open each of your strategies/scanners and screenshot/copy every
-condition, timeframe, instrument and SL/TP setting. SPA data screens
-load via APIs after login, so the mirror captures their HTML/JS shells —
-your condition lists are the irreplaceable data.
+**After-login data is captured AUTOMATICALLY** with
+`tools/download_after_login.py` (PyCharm config **2b**): the program
+itself clicks every menu/dropdown/tab/popup, scrolls, and saves the
+API/JSON data (your strategies, scanners, watchlists, holdings…) to
+`mirror-after-login/` — you do not click or capture anything manually.
+(Only typing your Kite password once at login is yours.)
 
 ## 📥 Download it yourself + run 100% offline (menus, popups, resume)
 

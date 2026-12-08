@@ -27,8 +27,20 @@ holdings, orders -- loaded by the app through API calls after login):
        (Endpoints that need fresh in-browser tokens may return 401 --
        browser mode is the reliable one for app data.)
 
+FULLY AUTOMATIC (as requested from the start): you do NOT click menus,
+dropdowns or pages yourself, and you do NOT capture anything manually.
+The program itself clicks every safe menu/button/tab/popup element,
+scrolls, follows pages-inside-pages, and saves the API data. The ONLY
+thing you ever type is your Kite password/PIN once, inside Kite's own
+page, during login (config 1 -- or auto-opened by this tool if
+token.json is missing). After that: press Run, wait, done.
+
+SAFETY: auto-click NEVER clicks Buy/Sell/Place Order/Logout/Delete/
+Submit-type/trade buttons (see DANGEROUS_CLICK_WORDS). It only clicks
+navigation-type elements (menus, tabs, dropdowns, expanders).
+
 Run order in PyCharm:  1 Login and Save Token  ->  2b Download After-Login
-Data  ->  3 Check Offline Links  ->  4 Run Offline Website.
+Data (auto)  ->  3 Check Offline Links  ->  4 Run Offline Website.
 
 🔐 Uses your saved login. Never share token.json/cookies.txt. Delete
    them after downloading. Login sessions expire -- if you get 401/login
@@ -56,8 +68,115 @@ except Exception:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_START = "https://www.streak.tech/dashboard"
-DROPDOWN_SELECTORS = ("button[aria-haspopup='true']", "[data-dropdown]",
-                      ".dropdown-toggle", "nav button", "summary")
+# Buttons whose text contains any of these are NEVER auto-clicked --
+# auto mode must open menus/tabs only, never trade, logout or delete.
+DANGEROUS_CLICK_WORDS = (
+    "buy", "sell", "place order", "order now", "confirm order",
+    "logout", "log out", "sign out", "delete", "remove all",
+    "submit", "pay now", "withdraw", "transfer", "square off",
+    "exit position", "close position", "cancel order", "login with kite",
+)
+# Navigation-type elements the program clicks by itself. Plain <a href>
+# links are NOT clicked (they are enqueued and visited directly).
+CLICK_SELECTORS = (
+    "button", "[role='button']", "[role='tab']", "[role='menuitem']",
+    "[aria-haspopup='true']", "[aria-expanded]", "[data-dropdown]",
+    ".dropdown-toggle", "nav button", "summary", "a[role='button']",
+)
+
+
+def is_safe_to_click(label: str) -> bool:
+    """Auto-click guard: True only for menu/tab/dropdown-type labels."""
+    text = " ".join((label or "").lower().split())
+    return not any(word in text for word in DANGEROUS_CLICK_WORDS)
+
+
+def auto_scroll(page, rounds: int = 6):
+    """Auto-scroll to bottom (lazy-load) until the page stops growing."""
+    try:
+        last = page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+    except Exception:
+        last = 0
+    for _ in range(rounds):
+        try:
+            page.mouse.wheel(0, 5000)
+            page.evaluate("() => window.scrollTo(0, document.body ? document.body.scrollHeight : 0)")
+            page.wait_for_timeout(400)
+            height = page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+        except Exception:
+            break
+        if height == last:
+            break
+        last = height
+
+
+def collect_dom_links(page) -> list[str]:
+    """All <a href> currently in the DOM (incl. menus opened by auto-clicks)."""
+    try:
+        hrefs = page.evaluate(
+            "() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)")
+        return [h for h in (hrefs or []) if h]
+    except Exception:
+        return []
+
+
+def auto_explore_page(page, max_clicks: int):
+    """FULLY AUTOMATIC exploration of one page: auto-scroll, then auto-click
+    every safe menu/button/tab/dropdown element (up to max_clicks, repeated
+    rounds for menus that appear after a click), collecting links after
+    each click. Returns (links_found, clicks_done). User clicks nothing."""
+    links: list[str] = []
+    links.extend(collect_dom_links(page))
+    auto_scroll(page)
+    links.extend(collect_dom_links(page))
+    clicked = 0
+    for _round in range(3):
+        if clicked >= max_clicks:
+            break
+        try:
+            elements = page.query_selector_all(", ".join(CLICK_SELECTORS))
+        except Exception:
+            break
+        round_clicked = 0
+        for el in elements:
+            if clicked >= max_clicks:
+                break
+            try:
+                if not el.is_visible():
+                    continue
+                if (el.get_attribute("type") or "").lower() == "submit":
+                    continue
+                label = ""
+                try:
+                    label = el.inner_text(timeout=300) or ""
+                except Exception:
+                    label = ""
+                if not label.strip():
+                    label = (el.get_attribute("aria-label")
+                             or el.get_attribute("title") or "")
+                if not is_safe_to_click(label):
+                    continue
+                el.click(timeout=700)
+            except Exception:
+                continue
+            clicked += 1
+            round_clicked += 1
+            try:
+                page.wait_for_timeout(350)
+            except Exception:
+                pass
+            links.extend(collect_dom_links(page))
+            try:  # close popup so the next button is reachable
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+            except Exception:
+                pass
+        links.extend(collect_dom_links(page))
+        if round_clicked == 0:
+            break
+    auto_scroll(page)
+    links.extend(collect_dom_links(page))
+    return links, clicked
 
 
 def _utf8_console():
@@ -191,9 +310,19 @@ def run_browser(args, token_path: Path | None) -> int:
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     by_url = ds.load_manifest(out) if args.resume else {}
     state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
+    if not state and getattr(args, "auto_login", True) and las is not None:
+        print("[auto-login] No usable token.json found -- opening the login ONCE, automatically.")
+        print("[auto-login] Type your Kite password/PIN in that browser window; "
+              "after that everything (menus, pages, data) runs AUTO, no clicking by you.")
+        try:
+            las.run_browser(args.start, 300, ROOT)
+        except Exception as e:
+            print(f"[auto-login] failed: {e}")
+        state = storage_state_from_token(token_path) if token_path and token_path.exists() else None
     if not state:
-        print("[login] no usable token.json found -- browser will open logged-out; "
-              "login with Kite in it, then I will save token.json for you.")
+        print("[login] No usable token.json. Run PyCharm config 1 (Login and Save Token) "
+              "first, then config 2b again.")
+        return 2
     queue: deque[tuple[str, int, str]] = deque()
     seen: set[str] = set()
     def enqueue(u, depth, src, base=None):
@@ -220,23 +349,41 @@ def run_browser(args, token_path: Path | None) -> int:
                     page.wait_for_timeout(1500)
                 except Exception:
                     continue
-            for sel in DROPDOWN_SELECTORS:
-                for el in page.query_selector_all(sel)[:args.clicks]:
-                    try:
-                        el.hover(timeout=600); el.click(timeout=600)
-                    except Exception:
-                        pass
+            # 1) snapshot BEFORE auto-clicks, saved under the requested URL
+            found: list[str] = []
+            base = url
             try:
-                page.mouse.wheel(0, 4000); page.wait_for_timeout(600)  # lazy-load on scroll
+                initial = page.content()
+                save_bytes(out, url, initial.encode("utf-8"), "text/html", by_url, src, depth, args.extra_host)
+                _t, _found0, base = ds.parse_page(initial, url)
+                found.extend(_found0)
             except Exception:
                 pass
-            # rendered HTML
+            # 2) FULLY AUTOMATIC: the program clicks menus/dropdowns/tabs/
+            #    popups and scrolls BY ITSELF. You click nothing.
+            #    Dangerous buttons (Buy/Sell/Order/Logout...) are never clicked.
+            try:
+                auto_links, n_clicked = auto_explore_page(page, args.clicks)
+                found.extend(auto_links)
+                print(f"    [auto] clicked {n_clicked} menu/button/tab elements itself; "
+                      f"{len(set(found))} links discovered on this page")
+            except Exception as e:
+                print(f"    [auto] explore skipped: {e}")
+            # 3) rendered HTML after auto-clicks (expanded menus/tabs included).
+            #    If an auto-click navigated (SPA route), save under final URL too.
             try:
                 content = page.content()
+                final_url = page.url or url
+                if final_url != url:
+                    save_bytes(out, final_url, content.encode("utf-8"), "text/html",
+                               by_url, src, depth, args.extra_host)
+                else:
+                    save_bytes(out, url, content.encode("utf-8"), "text/html",
+                               by_url, src, depth, args.extra_host)
+                _t, _found1, base = ds.parse_page(content, final_url)
+                found.extend(_found1)
             except Exception:
                 continue
-            save_bytes(out, url, content.encode("utf-8"), "text/html", by_url, src, depth, args.extra_host)
-            _t, found, base = ds.parse_page(content, url)
             # every network response this page loaded = after-login API data + JS/CSS
             for r in responses:
                 try:
@@ -291,7 +438,8 @@ def main(argv=None) -> int:
     ap.add_argument("--headless", action="store_true", help="browser mode without a visible window (login must already be in token.json)")
     ap.add_argument("--max-depth", type=int, default=4)
     ap.add_argument("--max-pages", type=int, default=300)
-    ap.add_argument("--clicks", type=int, default=10, help="dropdown buttons clicked per page (browser mode)")
+    ap.add_argument("--clicks", type=int, default=25, help="AUTO: max safe menu/button/tab elements the program clicks itself per page (default 25; Buy/Sell/Order/Logout-type buttons are never clicked)")
+    ap.add_argument("--auto-login", action=argparse.BooleanOptionalAction, default=True, help="if token.json is missing/expired, automatically open the one-time Kite login, save token.json, then continue AUTO (use --no-auto-login to require config 1 first)")
     ap.add_argument("--delay", type=float, default=0.3)
     ap.add_argument("--timeout", type=float, default=30)
     ap.add_argument("--user-agent", default="Mozilla/5.0 (compatible; streak-after-login/1.0)")

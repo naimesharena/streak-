@@ -442,3 +442,80 @@ class TestAfterLoginData(unittest.TestCase):
                 self.assertTrue((out / "index.html").exists())
             finally:
                 server.shutdown()
+
+
+class TestFullyAutomaticAfterLogin(unittest.TestCase):
+    """User requirement (from the first message): capture must run AUTO --
+    the program clicks menus/dropdowns itself, user clicks nothing manually,
+    and dangerous trade buttons are never auto-clicked."""
+
+    def test_dangerous_buttons_never_safe_to_click(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        for label in ["Buy", "SELL NIFTY", "Place Order", "Logout",
+                      "Delete Strategy", "Confirm Order", "Square Off",
+                      "Login with Kite", "Submit"]:
+            self.assertFalse(dal.is_safe_to_click(label), label)
+        for label in ["Strategies", "Scanners", "Scalper Mode", "Menu", ""]:
+            self.assertTrue(dal.is_safe_to_click(label), label)
+
+    def test_auto_explore_clicks_menus_itself_and_finds_hidden_links(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+
+        class El:
+            def __init__(self, page, label, typ="", aria=""):
+                self.page, self.label, self.typ, self.aria = page, label, typ, aria
+            def is_visible(self): return True
+            def get_attribute(self, name):
+                return {"type": self.typ, "aria-label": self.aria}.get(name, "")
+            def inner_text(self, timeout=None): return self.label
+            def click(self, timeout=None):
+                self.page.clicked.append(self.label or self.aria)
+                # opening a menu reveals hidden links in the DOM
+                self.page.links.append("https://www.streak.tech/dashboard/strategies")
+
+        class FakeMouse:
+            def wheel(self, *a): pass
+        class FakeKeyboard:
+            def press(self, *a): pass
+
+        class FakePage:
+            def __init__(self):
+                self.clicked = []
+                self.links = ["https://www.streak.tech/dashboard"]
+                self.mouse, self.keyboard = FakeMouse(), FakeKeyboard()
+                self._heights = iter([100, 300, 300, 300, 300, 300, 300])
+                self.elements = [
+                    El(self, "Strategies"), El(self, "Buy Nifty"),
+                    El(self, "Place Order"), El(self, "Scanners"),
+                    El(self, "Logout"), El(self, "", aria="Menu"),
+                    El(self, "Search", typ="submit"),
+                ]
+            def evaluate(self, script):
+                if "scrollHeight" in script:
+                    return next(self._heights, 300)
+                if "a[href]" in script:
+                    return list(self.links)
+                return None
+            def query_selector_all(self, sel): return list(self.elements)
+            def wait_for_timeout(self, ms): pass
+
+        page = FakePage()
+        links, n = dal.auto_explore_page(page, max_clicks=25)
+        self.assertIn("Strategies", page.clicked)
+        self.assertIn("Scanners", page.clicked)
+        self.assertNotIn("Buy Nifty", page.clicked)
+        self.assertNotIn("Place Order", page.clicked)
+        self.assertNotIn("Logout", page.clicked)
+        self.assertNotIn("Search", page.clicked)  # submit buttons skipped
+        self.assertIn("https://www.streak.tech/dashboard/strategies", links)
+        self.assertGreaterEqual(n, 2)
+
+    def test_auto_login_wiring_present(self):
+        src = (Path(__file__).resolve().parent.parent / "tools"
+               / "download_after_login.py").read_text(encoding="utf-8")
+        self.assertIn("las.run_browser", src)          # auto-opens login if no token
+        self.assertIn("FULLY AUTOMATIC", src)
+        self.assertIn("auto_explore_page", src)
+        self.assertIn("--no-auto-login", src)

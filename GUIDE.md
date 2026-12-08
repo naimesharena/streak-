@@ -42,7 +42,7 @@ Everything else in this guide explains each step, options, and fixes.
 |---|---|---|---|
 | **1st** | `1 Login and Save Token (FIRST)` | `tools/login_and_save.py` | Opens browser → you login with Kite → **auto-saves `token.json` + `cookies.txt`** in the project root |
 | **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
-| **2b** | `2b Download After-Login Data` | `tools/download_after_login.py` | **After-login data**: logged-in browser visits all pages, saves API/JSON (your strategies/scanners/holdings…) + browser storage to `mirror-after-login/` |
+| **2b** | `2b Download After-Login Data` | `tools/download_after_login.py` | **After-login data, FULLY AUTOMATIC**: the program itself clicks every menu/dropdown/tab/popup, scrolls, visits pages-inside-pages, saves API/JSON (your strategies/scanners/holdings…) + browser storage to `mirror-after-login/`. **You click nothing.** |
 | **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | Verifies all links offline |
 | **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Runs site at http://localhost:8000/ |
 
@@ -316,8 +316,10 @@ watchlists, holdings, orders) is loaded by API calls after login.
 Capture it with the dedicated tool (PyCharm config **2b**, or):
 
 ```bash
-# Browser mode (recommended): reuses token.json login, clicks menus,
-# scrolls, saves rendered pages + every API/JSON response + storage:
+# Browser mode (recommended) -- FULLY AUTOMATIC: reuses token.json login,
+# the PROGRAM clicks every menu/dropdown/tab/popup itself, auto-scrolls,
+# saves rendered pages + every API/JSON response + storage.
+# You do NOT click or capture anything manually:
 python3 tools/download_after_login.py https://www.streak.tech/dashboard \
     --out mirror-after-login --token token.json
 
@@ -330,8 +332,18 @@ Output: `mirror-after-login/index.html` (summary: pages vs API files),
 `mirror-after-login/manifest.json`, API JSON under the API host folder,
 per-page storage under `__after_login__/*-storage.json`, and a refreshed
 `token.json`. If you get login/401 pages, your session expired — re-run
-config **1** (login_and_save) and try again. Still also do the manual
-screenshot backup in Step 8 for anything loaded only by special clicks.
+config **1** (login_and_save) and try again.
+
+**Fully automatic — how it works:** for every page, the program itself
+auto-scrolls (lazy-load), then auto-clicks every safe menu/button/tab/
+dropdown/popup element (up to `--clicks 25` per page), collects the links
+that appear after each click, saves every API/JSON response loaded, and
+repeats for pages-inside-pages. Safety: it **never** clicks Buy / Sell /
+Place Order / Logout / Delete / Submit-type buttons — menus only. If
+`token.json` is missing, it automatically opens the one-time Kite login,
+saves the token, and continues by itself (only your password typing is
+yours — that cannot be automated, and must never be given to any tool).
+No manual clicking, no manual screenshots needed for the capture.
 
 ---
 ## 7. Step 6 — Test offline (same working as online)
@@ -366,23 +378,28 @@ Tips:
 - [ ] Offline: Page 1 loads, every dropdown/popup opens its pages
 - [ ] Offline: dashboard pages + JS navigation work
 - [ ] `mirror/manifest.json` reviewed (search for `error` / non-200)
-- [ ] Personal backup done (Step 8)
+- [ ] After-login AUTO capture checked: `mirror-after-login/index.html` shows pages + API files (Step 6b)
 - [ ] `cookies.txt` deleted from the folder
 
 ---
 
-## 8. Step 7 — Back up YOUR personal data (do this too!)
+## 8. Step 7 — Check your AUTO-captured personal data (no manual capture)
 
-The mirror captures the website/app shells. Your **private data**
-inside (your strategy conditions, scanner setups, watchlists) loads
-from the server — so while logged in, also:
+Your private data (strategy conditions, scanner setups, watchlists,
+holdings, orders) is captured **automatically** by config **2b**
+(Step 6b): the program clicks every menu itself and saves the API/JSON
+responses. No manual clicking or screenshots are needed. Just verify:
 
-1. Open each saved strategy/scanner → **screenshot** + copy every
-   condition (indicator, comparator, values, timeframe, instruments,
-   SL/TP/TSL, execution settings). Or browser: *Save page as →
-   Webpage, Complete*.
-2. Do the same for watchlists, holdings, orders/positions.
-3. Keep a spreadsheet: `Name | Entry | Exit | Timeframe | Instruments | SL/TP`.
+1. Open `mirror-after-login/index.html` — check the **Pages** and
+   **API / JSON data** counts are not zero.
+2. Open a few saved API `.json` files (e.g. your strategies list) and
+   confirm your names/conditions are inside.
+3. Check `mirror-after-login/manifest.json` for `error` / non-200 entries.
+
+Optional extra safety only (not required): if some specific item is
+missing from the auto-capture, then — and only then — open that one
+screen and copy its conditions into a spreadsheet
+(`Name | Entry | Exit | Timeframe | Instruments | SL/TP`).
 
 After 10 Dec 2026, 4 PM this data is permanently deleted by Streak.
 

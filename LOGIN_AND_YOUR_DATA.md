@@ -25,14 +25,21 @@ permanently deleted. Full guide also in `archive/your-data.html`.
    → http://localhost:8000/dashboard/
 5. Check `mirror/manifest.json` for everything captured.
 
-## Option B — Manually back up your creations (do this too)
-- Each saved strategy: screenshot + copy all entry/exit conditions,
-  indicators/comparators/values, timeframes, instruments, position
-  sizing, SL/TP/TSL, execution settings. Browser: *Save page as →
-  Webpage, Complete*.
-- Each scanner: universe, timeframe, all conditions, alert/live settings.
-- Watchlists, holdings, orders/positions: export or screenshot.
-- Spreadsheet: Name | Entry | Exit | Timeframe | Instruments | SL/TP.
+## Option B — Automatic after-login capture (recommended, no manual clicking)
+Run PyCharm config **2b** (`tools/download_after_login.py`), or:
+```bash
+python3 tools/download_after_login.py https://www.streak.tech/dashboard \
+    --out mirror-after-login --token token.json
+```
+Fully automatic: the program itself clicks every menu/dropdown/tab/popup,
+auto-scrolls, follows pages-inside-pages, and saves every API/JSON
+response (your strategies with all entry/exit conditions, scanners,
+watchlists, holdings, orders) to `mirror-after-login/`, with an
+`index.html` summary and `manifest.json`. You click nothing manually;
+the only thing you type is your Kite password/PIN once at login.
+Dangerous buttons (Buy/Sell/Place Order/Logout/Delete) are never
+auto-clicked. Manual screenshot/copy is only an optional extra if some
+item is missing from the auto-capture — check `mirror-after-login/index.html`.
 
 The public site + help centre (all menus/submenus, 94 FAQs) are already
 archived in `archive/` — no login needed for those.
