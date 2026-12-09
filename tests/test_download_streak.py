@@ -709,3 +709,84 @@ class TestQueryUrlWindowsCrash(unittest.TestCase):
                 self.assertTrue(h)
             finally:
                 os.chdir(old_cwd)
+
+
+class TestOfflineServerAndCheck(unittest.TestCase):
+    """Offline must work like online: query URLs (e.g.
+    /strategy?defaultType=equity) must open as HTML, not download, and the
+    after-login mirror must be checkable against the main mirror."""
+
+    def test_content_type_for_query_suffixed_files(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server as osv
+        self.assertEqual(osv.guess_type("index.html__defaultType_equity"), "text/html")
+        self.assertEqual(osv.guess_type("app.css__x_1"), "text/css")
+        self.assertEqual(osv.guess_type("chunk-abc.js__v_2"), "text/javascript")
+        self.assertEqual(osv.guess_type("logo.png"), "image/png")
+        self.assertEqual(osv.guess_type("route__q"), "text/html")
+
+    def test_check_offline_fallback_mirror(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import check_offline as co
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            main, after = tmp / "mirror", tmp / "mirror-after-login"
+            (main / "www.streak.tech" / "static").mkdir(parents=True)
+            (main / "www.streak.tech" / "static" / "app.css").write_text("body{}", encoding="utf-8")
+            (after / "www.streak.tech" / "strategy").mkdir(parents=True)
+            page = after / "www.streak.tech" / "strategy" / "index.html__defaultType_equity"
+            # /static/app.css rewritten from .../strategy/ is one level up
+            page.write_text('<html><head><link rel="stylesheet" href="../static/app.css">'
+                            '</head><body>ok</body></html>', encoding="utf-8")
+            self.assertEqual(co.check(after, fallback_root=main), [])       # found in mirror
+            self.assertTrue(co.check(after, fallback_root=None))            # missing on its own
+            # query-suffixed pages ARE scanned now (rglob("*.html") skipped them)
+            self.assertTrue(any("index.html__defaultType_equity" in p
+                                for p in co.check(after, fallback_root=None)))
+
+    def test_archive_is_self_contained(self):
+        """The shipped archive/ must have zero live-site links and pass the
+        offline check on its own (no fallback mirror)."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import check_offline as co
+        archive = Path(__file__).resolve().parent.parent / "archive"
+        if not archive.exists():
+            self.skipTest("archive/ not present")
+        self.assertEqual(co.check(archive), [], "archive has broken or online-only links")
+
+
+class TestOfflineServerServes(unittest.TestCase):
+    """End-to-end: the offline server must serve the recorded page as HTML
+    (not a download), correct MIME for shared CSS/JS, borrow missing files
+    from the main mirror via --also, and give a clean 404 otherwise."""
+
+    def test_serve_recorded_page_and_borrow(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server as osv
+        import threading as _threading
+        import urllib.error
+        import urllib.request
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            main, after = tmp / "mirror", tmp / "mirror-after-login"
+            (main / "www.streak.tech" / "static").mkdir(parents=True)
+            (main / "www.streak.tech" / "static" / "app.css").write_text("body{}", encoding="utf-8")
+            (after / "www.streak.tech" / "strategy").mkdir(parents=True)
+            (after / "www.streak.tech" / "strategy" / "index.html__defaultType_equity").write_text(
+                "<html><body>strategy</body></html>", encoding="utf-8")
+            server = osv.build_server(after, "www.streak.tech", "127.0.0.1", 0, [main])
+            port = server.server_address[1]
+            _threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with urllib.request.urlopen(base + "/strategy?defaultType=equity", timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertIn("text/html", r.headers.get("content-type", ""))
+                with urllib.request.urlopen(base + "/static/app.css", timeout=5) as r:
+                    self.assertIn("text/css", r.headers.get("content-type", ""))
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(base + "/static/missing.css", timeout=5)
+                self.assertEqual(ctx.exception.code, 404)
+            finally:
+                server.shutdown()
+                server.server_close()

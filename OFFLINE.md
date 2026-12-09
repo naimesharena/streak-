@@ -59,15 +59,31 @@ python3 tools/download_streak.py https://www.streak.tech/dashboard \
 
 ## Step 3 — Test offline (same working as online)
 
-```bash
-# 1) Prove every link is perfect offline:
-python3 tools/check_offline.py mirror
-#    ✓ OK — every internal link resolves offline.
+**“Is offline working?” — yes/no answer in one command:**
 
-# 2) Run the website offline:
-python3 tools/offline_server.py --out mirror --host www.streak.tech
+```bash
+# 1) Prove every link is perfect offline (exit code 0 = working, 1 = problems):
+python tools/check_offline.py mirror
+#    ✓ OK — every internal link in mirror resolves offline.
+
+python tools/check_offline.py mirror-after-login
+#    ✓ OK (with mirror as fallback)      <- after-login pages use shared CSS/JS
+python tools/check_offline.py archive
+#    ✓ OK                                 <- the ready-made archive
+
+# 2) Run the website offline and click around:
+python tools/offline_server.py --out mirror --also mirror-after-login --host www.streak.tech
 #    open http://localhost:8000/            <- Page 1, like online
 #    open http://localhost:8000/dashboard/  <- menus/dropdowns/popups work
+#    open http://localhost:8000/strategy?defaultType=equity  <- ? links too
+```
+
+If the check prints problems, run the download again (resume fixes saved
+files; nothing is downloaded twice):
+
+```bash
+python tools/download_streak.py https://www.streak.tech/ --out mirror --rewrite
+python tools/download_after_login.py --out mirror-after-login --manual
 ```
 
 Client-side routes that have no file (SPA pages like

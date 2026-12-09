@@ -5,12 +5,32 @@ Content captured 2026-12-08 from www.streak.tech and help.streak.tech
 user's own Kite session -- see LOGIN_AND_YOUR_DATA.md and dashboard.html.
 Run: python3 tools/build_archive.py
 """
-import json, html
+import json, html, re
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT/"archive"
 FETCHED = "2026-12-08"
-def img(url, alt=""): return f'<p><img loading="lazy" src="{html.escape(url,quote=True)}" alt="{html.escape(alt)}"></p>'
+IMGDIR = OUT/"assets"/"img"
+IMG_MIME = {".png":"image/png", ".jpg":"image/jpeg", ".jpeg":"image/jpeg",
+            ".gif":"image/gif", ".webp":"image/webp", ".svg":"image/svg+xml"}
+
+def img(url, alt=""):
+    """Help-centre screenshot. If tools/fetch_archive_images.py saved the file
+    into archive/assets/img/, embed it as a data URI (works with no internet);
+    otherwise show an honest placeholder instead of a link that will be dead
+    after 10 Dec 2026."""
+    name = url.rsplit("/", 1)[-1]
+    local = IMGDIR / name
+    if local.exists() and local.stat().st_size > 0:
+        import base64
+        mime = IMG_MIME.get(local.suffix.lower(), "application/octet-stream")
+        b64 = base64.b64encode(local.read_bytes()).decode("ascii")
+        return (f'<figure class="shot"><img loading="lazy" src="data:{mime};base64,{b64}" '
+                f'alt="{html.escape(alt)}"><figcaption>{html.escape(alt or name)}</figcaption></figure>')
+    return (f'<p class="img-missing" title="{html.escape(url, quote=True)}">'
+            f'&#128247; Screenshot not saved offline yet: <strong>{html.escape(alt or name)}</strong> '
+            f'&mdash; run <code>python tools/fetch_archive_images.py</code> before 10 Dec 2026 '
+            f'to embed it.</p>')
 # ---------------- Help centre articles ----------------
 # (category, slug, title, original_help_id, updated, body_html)
 HELP = [
@@ -147,8 +167,39 @@ def layout(title, body, depth=0, crumb=""):
 <span><a href="{p}disclosure.html">Risk Disclosure</a> \u00b7 <a href="{p}terms.html">Terms of Use</a> \u00b7 <a href="{p}privacy.html">Privacy Policy</a> \u00b7 Support: support@streak.tech</span></div></footer>
 <script src="{p}assets/app.js"></script></body></html>"""
 def write(path, content):
-    fp = OUT/path; fp.parent.mkdir(parents=True, exist_ok=True); fp.write_text(content, encoding="utf-8")
+    """Write a file. HTML goes through unlink_live() so every live-site link
+    (nav, dropdown, sidebar, article body) becomes an offline note -- the
+    archive must contain no dependency on streak.tech after shutdown."""
+    fp = OUT/path; fp.parent.mkdir(parents=True, exist_ok=True)
+    if path.endswith((".html", ".htm")):
+        content = unlink_live(content)
+    fp.write_text(content, encoding="utf-8")
     return str(path)
+
+
+# ---------------- Offline self-containment ----------------
+# After the shutdown these hosts no longer exist. Any link that would send the
+# reader to www/help/beta.streak.tech is turned into an offline note instead,
+# so the archive is 100% self-contained (check_offline.py verifies it).
+HOST_ANY = r"(?:https?:)?//(?:www|help|beta|app|streak)\.streak\.tech|(?:https?:)?//streak\.zerodha\.com"
+LIVE_RE = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*(["'])((?:%s)[^"']*)\1[^>]*>(.*?)</a>""" % HOST_ANY, re.I | re.S)
+DEAD_NOTE = ("<span class=\"deadlink\" title=\"The live site is shut down; this page exists only "
+             "in this offline archive\">\\1 &#8599; (live site ended 10 Dec 2026)</span>")
+
+def unlink_live(text: str) -> str:
+    """Replace <a href="https://…streak.tech/…">Label</a> with a plain note."""
+    def repl(m):
+        label = re.sub(r"<[^>]+>", "", m.group(3))
+        label = re.sub(r"\s+", " ", label).strip() or "live site"
+        return (f'<span class="deadlink" title="The live site shut down on 10 Dec 2026; '
+                f'this is the offline archive copy">{html.escape(label)} &#8599;</span>')
+    text = LIVE_RE.sub(repl, text)
+    return text
+
+
+def write_html(path, content):
+    """write() for HTML: makes live-site links into offline notes."""
+    return write(path, unlink_live(content))
 manifest = []
 def reg(url, local, title, kind):
     manifest.append({"original_url": url, "archive_file": local, "title": title, "type": kind, "captured": FETCHED})
@@ -181,7 +232,7 @@ cards = "".join(f'<div class="card" data-search="{html.escape(label+" "+desc)}">
     "".join(f'<div><a href="{c}/{s}.html">{html.escape(t)}</a></div>' for c, s, t, *_ in HELP if c == cat) +
     (f'<div><a href="faq.html">All 94 FAQ questions \u2192</a></div>' if cat == "faq" else "") + "</div>"
   for cat, label, desc in CATS)
-write("help/index.html", layout("Streak Help", f"""<h1>Streak Help</h1><p>How can we help you? Find answers to common questions and explore our most popular features. Every menu, submenu and dropdown article from <a href="https://help.streak.tech/">help.streak.tech</a>, archived offline.</p>
+write_html("help/index.html", layout("Streak Help", f"""<h1>Streak Help</h1><p>How can we help you? Find answers to common questions and explore our most popular features. Every menu, submenu and dropdown article from <a href="https://help.streak.tech/">help.streak.tech</a>, archived offline.</p>
 <input class="searchbox" id="archive-search" type="search" placeholder="Search help topics\u2026 (e.g. scalper, backtest, watchlist)">
 <div class="grid">{cards}</div>
 <div class="alert info">Need Help? Write to <a href="mailto:support@streak.tech">support@streak.tech</a> (note: support ends 10 Dec 2026, 4:00 PM).</div>""", depth=1))
@@ -200,7 +251,7 @@ faq_body = f"""<div class="layout">{sidebar('faq','',depth=1)}
 <input class="searchbox" id="archive-search" type="search" placeholder="Search FAQs\u2026">
 {faq_items}
 <p class="srcbox">Original FAQ menu: <a href="https://help.streak.tech/xtzb4bbezlfwz39n9fj4uhwm">help.streak.tech/xtzb4bbezlfwz39n9fj4uhwm</a></p></article></div>"""
-write("help/faq.html", layout("Frequently Asked Questions", faq_body, depth=1))
+write_html("help/faq.html", layout("Frequently Asked Questions", faq_body, depth=1))
 for t, i in FAQ:
     reg(f"https://help.streak.tech/{i}", "help/faq.html", t, "faq-index-entry (full text via downloader/seeds.txt)")
 # ---- Main site pages ----
@@ -221,7 +272,7 @@ NOTICE = """<h1>IMPORTANT ANNOUNCEMENT: DISCONTINUATION OF STREAK SERVICES</h1>
 <h2>Discontinuation of customer support</h2>
 <p>Customer support will also cease from 4:00 PM on 10 December 2026. <code>support@streak.tech</code> will no longer be monitored or enabled.</p>
 <p>We sincerely thank all our users for being part of the Streak journey. \u2014 Team Streak</p>"""
-write("notice.html", layout("Discontinuation Notice", f"<article class='content'>{NOTICE}</article>"))
+write_html("notice.html", layout("Discontinuation Notice", f"<article class='content'>{NOTICE}</article>"))
 reg("https://www.streak.tech/notice", "notice.html", "Discontinuation Notice", "main-page")
 
 def legal(title, intro, sections):
@@ -245,7 +296,7 @@ TERMS_SECTIONS = [
 ("21\u201325. Data, Third Parties, Compliance, Modifications","Data handled per Privacy Policy; broker integrations use secure token-based authentication; Streak does not store broker passwords. Third-party services (brokers, exchanges, data/notification/cloud providers) are outside Streak's control. Users must comply with SEBI/exchange/broker rules. Streak may modify Terms/features/pricing; continued use = acceptance."),
 ("26\u201330. Governing Law, Arbitration, Entire Agreement","Governed by Indian law; courts in Bengaluru, Karnataka. Disputes by binding arbitration (Arbitration and Conciliation Act, 1996), seat Bengaluru, English, single arbitrator. Severability and entire-agreement clauses apply. By using the Platform you acknowledge the risks and agree to be bound."),
 ]
-write("terms.html", layout("Terms of Use", legal("TERMS & CONDITIONS","Kindly read the following Terms of Use carefully. By using the streak.tech website or mobile app you acknowledge that you have read, understood, and agreed to all terms below. Original: <a href='https://www.streak.tech/terms'>www.streak.tech/terms</a>", TERMS_SECTIONS)))
+write_html("terms.html", layout("Terms of Use", legal("TERMS & CONDITIONS","Kindly read the following Terms of Use carefully. By using the streak.tech website or mobile app you acknowledge that you have read, understood, and agreed to all terms below. Original: <a href='https://www.streak.tech/terms'>www.streak.tech/terms</a>", TERMS_SECTIONS)))
 reg("https://www.streak.tech/terms", "terms.html", "Terms of Use", "main-page")
 
 PRIVACY_SECTIONS = [
@@ -258,7 +309,7 @@ PRIVACY_SECTIONS = [
 ("8\u201310. Email, Push, Mobile Permissions","Service/promotional emails (promotional can be opted out; service-related cannot while account is active). Push/browser alerts per user settings. Mobile permissions (internet, network state, storage, phone state, vibration, system alert) only as required for app function."),
 ("11\u201315. Security, Retention, IP, Changes, Acknowledgement","Reasonable industry-standard security, but no system is completely secure. Data retained while accounts are active / as required by law, then anonymised/deleted. Company retains IP rights. Policy may be modified at any time; continued use = acceptance."),
 ]
-write("privacy.html", layout("Privacy Policy", legal("PRIVACY POLICY","Streak AI Technologies Private Limited operates www.streak.tech, its sub-domains and mobile applications. This policy describes how information is collected, used, stored and protected. Original: <a href='https://www.streak.tech/privacy'>www.streak.tech/privacy</a>", PRIVACY_SECTIONS)))
+write_html("privacy.html", layout("Privacy Policy", legal("PRIVACY POLICY","Streak AI Technologies Private Limited operates www.streak.tech, its sub-domains and mobile applications. This policy describes how information is collected, used, stored and protected. Original: <a href='https://www.streak.tech/privacy'>www.streak.tech/privacy</a>", PRIVACY_SECTIONS)))
 reg("https://www.streak.tech/privacy", "privacy.html", "Privacy Policy", "main-page")
 
 DISCLOSURE_SECTIONS = [
@@ -270,7 +321,7 @@ DISCLOSURE_SECTIONS = [
 ("9\u201313. Cyber, Plugins, Scalping, Discover, System Failure","Systems are subject to hacking/phishing/malware. Third-party plugins may interfere and are discouraged. Scalping amplifies execution/slippage/latency risk and duplicate-order risk. Discover content is educational; baskets may be stale. Combined failures may cause total/partial loss of functionality."),
 ("14\u201315. Liability & Acknowledgement","Streak is not liable for trading losses, missed opportunities, inaccuracies, alert failures, broker errors, outages, latency or cyber incidents. By using the Platform you acknowledge you may lose all invested capital, Streak is a technology provider only, and all decisions are yours. Consult a qualified advisor if in doubt."),
 ]
-write("disclosure.html", layout("Risk Disclosure", legal("RISK DISCLOSURE POLICY","This Risk Disclosure applies to all users of www.streak.tech, its sub-domains and mobile applications, operated by Streak AI Technologies Private Limited. Original: <a href='https://www.streak.tech/disclosure'>www.streak.tech/disclosure</a>", DISCLOSURE_SECTIONS)))
+write_html("disclosure.html", layout("Risk Disclosure", legal("RISK DISCLOSURE POLICY","This Risk Disclosure applies to all users of www.streak.tech, its sub-domains and mobile applications, operated by Streak AI Technologies Private Limited. Original: <a href='https://www.streak.tech/disclosure'>www.streak.tech/disclosure</a>", DISCLOSURE_SECTIONS)))
 reg("https://www.streak.tech/disclosure", "disclosure.html", "Risk Disclosure", "main-page")
 # ---- Homepage (replica of www.streak.tech/) ----
 home_cards = "".join(f'<div class="card"><h3>{t}</h3><p>{d}</p><a href="{h}">Open archived section \u2192</a></div>' for t, d, h in [
@@ -290,7 +341,7 @@ hero_imgs = "".join(img(u, a) for u, a in [
  ("https://www.streak.tech/_next/static/media/scanner.81ffdea0.webp","Live scanners"),
  ("https://www.streak.tech/_next/static/media/options.c975d34f.webp","Options & equity strategies"),
 ])
-write("index.html", layout("Streak | Free Systematic Trading Platform", f"""
+write_html("index.html", layout("Streak | Free Systematic Trading Platform", f"""
 <section class="hero"><p class="meta" style="color:#bcd">Exclusive for Zerodha users \u00b7 Version v1.0.0 (In Beta Phase)</p>
 <h1>A systematic approach to trading</h1>
 <p>Explore the Latest Features \u2014 a powerful set of new features designed to help you trade faster, smarter, and more systematically. One platform for every trading style: scalping, live scanners, and options &amp; equity strategies.</p>
@@ -309,7 +360,7 @@ write("index.html", layout("Streak | Free Systematic Trading Platform", f"""
 reg("https://www.streak.tech/", "index.html", "Homepage", "main-page")
 
 # ---- Login page (replica/explainer; collects NO credentials) ----
-write("login.html", layout("Login", f"""
+write_html("login.html", layout("Login", f"""
 <article class="content"><h1>Login with Kite</h1>
 <p>Streak has <strong>no Streak password</strong>. Login is via your Zerodha <strong>Kite</strong> account (OAuth):</p>
 <ol><li>Go to <a href="https://www.streak.tech/">www.streak.tech</a> (or beta.streak.tech / streak.zerodha.com) and click <strong>Login / Login with Kite</strong>.</li>
@@ -328,7 +379,7 @@ reg("https://www.streak.tech/login", "login.html", "Login with Kite", "main-page
 # ---- Dashboard page (structure behind login, from help centre) ----
 dash_rows = "".join(f"<tr><td><a href='help/{c}/{s}.html'>{html.escape(t)}</a></td><td>{html.escape(label)}</td></tr>"
     for c, s, t, *_ in HELP for label in [dict((x, l) for x, l, _ in CATS)[c]])
-write("dashboard.html", layout("Dashboard (after login)", f"""
+write_html("dashboard.html", layout("Dashboard (after login)", f"""
 <article class="content"><h1>Dashboard \u2014 the website behind login</h1>
 <p class="meta">Live URL: <a href="https://www.streak.tech/dashboard">streak.tech/dashboard</a> \u00b7 Also: beta.streak.tech, streak.zerodha.com, Kite widgets \u2014 all end 10 Dec 2026, 4:00 PM.</p>
 <div class="alert warn"><strong>Why this page is a reconstruction, honestly:</strong> without <em>your</em> Kite session, <code>/dashboard</code> returns only the marketing homepage/login wall (verified {FETCHED}). Your private dashboard \u2014 your strategies, scanners, watchlists, holdings, orders \u2014 exists only under your login, and Streak will permanently delete it after shutdown. Nobody can download it for you without your session, and you should never hand your password/cookies to a third party. The one-command tool in this repo captures it <em>on your machine, with your session</em>.</div>
@@ -348,7 +399,7 @@ write("dashboard.html", layout("Dashboard (after login)", f"""
 reg("https://www.streak.tech/dashboard", "dashboard.html", "Dashboard (login-gated; reconstruction + capture guide)", "login-gated-app")
 
 # ---- Your data / export guide ----
-write("your-data.html", layout("Your data: export before shutdown", """
+write_html("your-data.html", layout("Your data: export before shutdown", """
 <article class="content"><h1>Save YOUR data before 10 Dec 2026, 4:00 PM</h1>
 <p>After shutdown all user-generated data \u2014 saved strategies, scanner configurations, charts, preferences, settings \u2014 is <strong>permanently deleted</strong> and cannot be retrieved. Do this while you can still log in:</p>
 <h2>Option A \u2014 Full website mirror with your login (recommended)</h2>
@@ -374,8 +425,14 @@ or simply: <pre>./tools/download_streak.sh cookies.txt</pre></li>
 </article>"""))
 reg("(your logged-in session)", "your-data.html", "Your data export guide", "guide")
 # ---- Sitemap + manifest ----
-rows = "".join(f"<tr><td><a href='{html.escape(m['archive_file'])}'>{html.escape(m['title'])}</a></td><td><a href='{html.escape(m['original_url'])}'>{html.escape(m['original_url'])}</a></td><td>{html.escape(m['type'])}</td></tr>" for m in manifest)
-write("sitemap.html", layout("Sitemap & Manifest", f"""
+def _orig(m):
+    u = m["original_url"]
+    if u.startswith("http"):
+        return html.escape(u)
+    return f"<span class='deadlink'>{html.escape(u)} &#8599;</span>"
+
+rows = "".join(f"<tr><td><a href='{html.escape(m['archive_file'])}'>{html.escape(m['title'])}</a></td><td>{_orig(m)}</td><td>{html.escape(m['type'])}</td></tr>" for m in manifest)
+write_html("sitemap.html", layout("Sitemap & Manifest", f"""
 <h1>Full sitemap \u2014 every page captured</h1>
 <p>{len(manifest)} URLs from all menus/submenus/dropdowns of <strong>www.streak.tech</strong> and <strong>help.streak.tech</strong>, captured {FETCHED}. Machine-readable: <a href="manifest.json">manifest.json</a> \u00b7 Downloader seeds: <a href="data/seeds.txt">data/seeds.txt</a></p>
 <input class="searchbox" id="archive-search" type="search" placeholder="Filter sitemap\u2026">

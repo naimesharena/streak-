@@ -43,8 +43,9 @@ Everything else in this guide explains each step, options, and fixes.
 | **1st** | `1 Login and Save Token (FIRST)` | `tools/login_and_save.py` | Opens browser → you login with Kite → **auto-saves `token.json` + `cookies.txt`** in the project root |
 | **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
 | **2b** | `2b Download After-Login Data (Manual Click)` | `tools/download_after_login.py --manual` | **After-login data, MANUAL click + continual recording**: YOU click/open any links you want in the browser; the tool records ONLY those pages + API/JSON to `mirror-after-login/`. It does **not** auto-click or fetch random links. Press **Enter** in PyCharm console (or close browser) to stop. |
-| **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | Verifies all links offline |
-| **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Runs site at http://localhost:8000/ |
+| **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | **Offline working check** — proves every link resolves offline |
+| **3b** | `3b Fetch Help Images (before shutdown)` | `tools/fetch_archive_images.py` | Saves the help-centre screenshots/GIFs, then rebuilds `archive/` so it needs no internet. Run once, any time before **10 Dec 2026, 4:00 PM** (optional but recommended) |
+| **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Opens the offline site at http://localhost:8000/ (serves `mirror` **+ `mirror-after-login`** together) |
 
 Ready-made PyCharm configurations are in `.idea/runConfigurations/` —
 open the project in PyCharm, pick e.g. **“1 Login and Save Token”** in
@@ -367,33 +368,63 @@ buttons — menus only.
 ---
 ## 7. Step 6 — Test offline (same working as online)
 
-### 7.1 Check every link
+### 7.1 Check every link — “is offline working?”
+Run this **after** the download(s), every time you download more:
+
 ```bash
-python3 tools/check_offline.py mirror
+python tools/check_offline.py mirror                  # config 2 download
+python tools/check_offline.py mirror-after-login      # config 2b recording
+python tools/check_offline.py archive                 # the ready-made archive
 ```
-- `✓ OK — every internal link … resolves offline.` → perfect, continue.
-- `✗ N problem(s)` → it lists `BROKEN link:` (file missing — re-run
-  Step 4/6 with higher `--max-depth`, or `--force` for that section) or
-  `ONLINE link not rewritten` (re-run with `--rewrite`; resume fixes
-  saved files without re-downloading).
+
+- `✓ OK — every internal link in mirror resolves offline.` → **working.**
+  Open it with 7.2 and click around to see it.
+- `✓ OK … (with mirror as fallback)` when checking `mirror-after-login` —
+  also perfect: the recorded pages use CSS/JS/images from `mirror`, and
+  config 4 serves both folders together.
+- `✗ N problem(s)` → it lists what is wrong:
+  - `BROKEN link: …` → that file was never downloaded (re-run config 2
+    with a higher `--max-depth`, or open that page in config 2b).
+  - `ONLINE link not rewritten: …` → a link still points at the live
+    site; re-run config 2 with `--rewrite` (resume fixes saved files in
+    place, nothing is downloaded twice).
+- Exit code is `0` when everything is fine, `1` when problems remain.
+
+**What is actually verified:** every `href`/`src`/`action`/`srcset` and
+CSS `url()` in every saved page (including pages saved with a query like
+`/strategy?defaultType=equity`), every JS/CSS chunk referenced inside
+JavaScript files, and every file listed in `manifest.json`. External
+sites (YouTube, App Store…) are ignored — they never worked offline.
 
 ### 7.2 Run the website offline
 ```bash
-python3 tools/offline_server.py --out mirror --host www.streak.tech
+python tools/offline_server.py --out mirror --also mirror-after-login --host www.streak.tech
 ```
 Open **http://localhost:8000/** — that’s Page 1, like online.
-Try: menus/dropdowns/popups, `/dashboard/`, sub-pages, JS navigation.
-SPA routes without files (e.g. `/dashboard/strategies`) fall back to the
-app’s `index.html`, like the real server. Stop with **Ctrl+C**.
+Try: menus/dropdowns/popups, `/dashboard/`, sub-pages, JS navigation,
+links with `?` in them (e.g. `/strategy?defaultType=equity` — they open as
+pages, not as downloads), and the pages you recorded in config 2b (their
+CSS/JS/images come from `mirror` through `--also`). SPA routes without
+files (e.g. `/dashboard/strategies`) fall back to the app’s `index.html`,
+like the real server. Stop with **Ctrl+C**.
+
+Quick manual sanity test in the browser (30 seconds):
+1. Page 1 opens and looks styled (CSS loaded).
+2. Open a dropdown menu and click 2–3 links — each page opens.
+3. Press the browser Back button — you return to the previous page.
+4. If you recorded after-login pages, open one — it shows and is styled.
 
 Tips:
 - Always test via this server, **not** by double-clicking HTML files —
   browsers block JS modules from `file://` pages.
 - Port busy? Use `--port 8080` (then open http://localhost:8080/).
 - Other hosts: omit `--host` to browse all hosts under `/<host>/…`.
+- Only browsing the after-login recording? `--out mirror-after-login
+  --also mirror --host www.streak.tech`.
 
 ### 7.3 Pre-shutdown checklist
-- [ ] `check_offline.py` → ✓ OK
+- [ ] `check_offline.py mirror` → ✓ OK and `check_offline.py mirror-after-login` → ✓ OK
+- [ ] `3b Fetch Help Images` run (archive screenshots embedded)
 - [ ] Offline: Page 1 loads, every dropdown/popup opens its pages
 - [ ] Offline: dashboard pages + JS navigation work
 - [ ] `mirror/manifest.json` reviewed (search for `error` / non-200)
@@ -463,6 +494,11 @@ reused from earlier run). Filter for `"error"` non-empty or
 ## 11. Command cheat sheet
 
 ```bash
+# Is offline working?  (exit 0 = yes; lists every broken/online link if not)
+python tools/check_offline.py mirror
+python tools/check_offline.py mirror-after-login
+python tools/check_offline.py archive
+
 # Full download (login + JS + offline), start at dashboard:
 python3 tools/download_streak.py https://www.streak.tech/dashboard \
   --out mirror --cookies cookies.txt --rewrite --max-depth 8 [--render]

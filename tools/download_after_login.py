@@ -445,6 +445,12 @@ def flush_responses(responses, start_idx, out, by_url, source_url, extra_hosts):
             ext = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
             if is_api_response(r.url, ctype) or ext in ds.ASSET_EXTS:
                 body = r.body()
+                if ext == ".css":
+                    try:
+                        body = ds.rewrite_links(body.decode("utf-8", "ignore"),
+                                                r.url, out, extra_hosts).encode("utf-8")
+                    except Exception:
+                        pass
                 if save_bytes(out, r.url, body, ctype.split(";")[0], by_url,
                               source_url, 0, extra_hosts):
                     saved += 1
@@ -455,8 +461,10 @@ def flush_responses(responses, start_idx, out, by_url, source_url, extra_hosts):
     return idx, saved
 
 
-def snapshot_page(page, out, by_url, extra_hosts):
+def snapshot_page(page, out, by_url, extra_hosts, rewrite: bool = True):
     """Save current rendered DOM + browser storage for page.url.
+    With rewrite=True (default) internal links are pointed at the local
+    mirror files, so the recorded page also works offline.
     Returns (url, sha256) or (None, '')."""
     try:
         url = page.url
@@ -465,6 +473,11 @@ def snapshot_page(page, out, by_url, extra_hosts):
         return None, ""
     if not url:
         return None, ""
+    if rewrite:
+        try:
+            content = ds.rewrite_links(content, url, out, extra_hosts)
+        except Exception as e:  # rewriting must never lose the page
+            print(f"[manual] WARNING could not rewrite links for {url}: {e}")
     data = content.encode("utf-8")
     try:
         save_bytes(out, url, data, "text/html", by_url, "manual", 0, extra_hosts)
@@ -576,7 +589,7 @@ def run_manual(args, token_path: Path | None) -> int:
                     break
                 continue
             if cur and cur != last_url:
-                u, h = snapshot_page(page, out, by_url, args.extra_host)
+                u, h = snapshot_page(page, out, by_url, args.extra_host, rewrite=args.rewrite)
                 if u:
                     visited.append(u); last_url, last_hash, last_snap = u, h, now
                     print(f"[manual] recording page you opened: {u}")
@@ -586,7 +599,7 @@ def run_manual(args, token_path: Path | None) -> int:
                 except Exception:
                     h_now = ""
                 if h_now and h_now != last_hash:
-                    u, h = snapshot_page(page, out, by_url, args.extra_host)
+                    u, h = snapshot_page(page, out, by_url, args.extra_host, rewrite=args.rewrite)
                     if u:
                         last_url, last_hash, last_snap = u, h, now
                         print(f"[manual] recording updated page (your click/tab): {u}")
@@ -599,7 +612,7 @@ def run_manual(args, token_path: Path | None) -> int:
             flushed, n = flush_responses(responses, flushed, out, by_url,
                                          last_url or args.start, args.extra_host)
             total_api += n
-            snapshot_page(page, out, by_url, args.extra_host)
+            snapshot_page(page, out, by_url, args.extra_host, rewrite=args.rewrite)
         except Exception:
             pass
         if las is not None:
@@ -684,7 +697,12 @@ def run_browser(args, token_path: Path | None) -> int:
                 found.extend(_found0)
             except Exception:
                 pass
-            # 2) FULLY AUTOMATIC: the program clicks menus/dropdowns/tabs/
+            # 2) also refresh shared JS/CSS/fonts so this mirror works offline
+            try:
+                flush_responses(responses, 0, out, by_url, url, args.extra_host)
+            except Exception:
+                pass
+            # 3) FULLY AUTOMATIC: the program clicks menus/dropdowns/tabs/
             #    popups and scrolls BY ITSELF. You click nothing.
             #    Dangerous buttons (Buy/Sell/Order/Logout...) are never clicked.
             try:
@@ -770,6 +788,8 @@ def main(argv=None) -> int:
     ap.add_argument("--delay", type=float, default=0.3)
     ap.add_argument("--timeout", type=float, default=30)
     ap.add_argument("--user-agent", default="Mozilla/5.0 (compatible; streak-after-login/1.0)")
+    ap.add_argument("--rewrite", action=argparse.BooleanOptionalAction, default=True,
+                    help="point internal links in recorded pages at the local files so the after-login mirror also works offline (default: on; --no-rewrite keeps raw snapshots)")
     ap.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--extra-host", action="append", default=[])
     ap.add_argument("--check-login", action="store_true", help="only check token.json (file found? how many streak cookies? expired? auth token?) and exit -- prints NO secret values")

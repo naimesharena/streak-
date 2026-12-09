@@ -51,3 +51,8 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between}
 pre{background:#0b1220;color:#d6e4ff;border-radius:12px;padding:16px;overflow:auto;font-size:13px}
 code{font-family:ui-monospace,monospace}
 @media(max-width:860px){.layout{grid-template-columns:1fr}.sidebar{position:static;max-height:none}nav.mainnav{margin-left:0}.dropdown{position:static;box-shadow:none;border:0}}
+.deadlink{color:var(--muted);font-size:13px;border-bottom:1px dotted var(--line)}
+figure.shot{margin:14px 0;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+figure.shot img{max-width:100%;height:auto;border-radius:6px;display:block}
+figure.shot figcaption{font-size:12px;color:var(--muted);margin-top:6px}
+.img-missing{font-size:13px;color:#7a5b00;background:#fffaeb;border:1px dashed #f0c36d;border-radius:10px;padding:10px 12px}

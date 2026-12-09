@@ -4,7 +4,7 @@
     <option name="ENV_VARIABLES" />
     <option name="PYTHONUNBUFFERED" value="1" />
     <option name="SCRIPT_NAME" value="$PROJECT_DIR$/tools/offline_server.py" />
-    <option name="PARAMETERS" value="--out mirror --host www.streak.tech" />
+    <option name="PARAMETERS" value="--out mirror --also mirror-after-login --host www.streak.tech" />
     <option name="SHOW_COMMAND_LINE" value="false" />
     <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
     <method v="2" />
