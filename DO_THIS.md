@@ -6,8 +6,11 @@
 
 - Login good? → it fetches straight away.
 - No login / expired? → a window opens, **you** sign in with Kite, it saves your login, then fetches.
-- **If it says `you are NOT signed in`** it stops and opens the login window. Sign in fully
-  (Kite password + PIN/OTP) and run it again — do not skip this.
+- **Sign in completely.** The window is only "done" when you land back on your own
+  dashboard showing your name/menu. It will not move on while you are on a Kite,
+  PIN, OTP or "Login with Kite" screen.
+- If it still says `you are NOT signed in`: it has now stopped and saved **nothing**
+  (instead of the public home page). Run it again and finish the Kite login.
 - It fetches the dashboard **and every known page** (orders, positions, holdings,
   strategies, scanners, alerts…), plus all the JavaScript/CSS/images they need.
 - It updates what is already there. Run it as often as you like.
@@ -15,7 +18,9 @@
 At the end it prints:
 
 ```
-✓ Your account data is in there: N API answer(s).
+[login] ✓ signed in -- https://www.streak.tech/dashboard is your real page
+[data] you are signed in -- asking 19 data endpoints
+✓ Your account data is in there: 19 API answer(s).
 What was downloaded: mirror-after-login/what-was-downloaded.html
 ```
 

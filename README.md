@@ -76,11 +76,21 @@ Useful extras:
 ```
 fetch.py starts
    │
-   ├─ token.json exists and looks valid?  ── yes ──► go straight to fetching
+   ├─ token.json has a real session?  ── yes ──► go straight to fetching
+   │        (anonymous cookies like tabex_… / theme count as NOT signed in)
    │
-   └─ no / expired ──► open browser ► you log in with Kite ► save token.json
-                       └─ still nothing after 5 min ──► stop with a clear message
+   └─ no / expired ──► open browser ► you log in with Kite
+                       │
+                       ├─ still on a Kite / PIN / OTP / "Login with Kite" page?
+                       │        keep waiting -- it does not save early any more
+                       │
+                       └─ back on your own dashboard ► save token.json ► fetch
+                                └─ never signs in after 5 min ► stop, save nothing
 ```
+
+If the site quietly shows the public home page instead of your account, that counts
+as **not signed in**: it saves nothing and tells you, instead of pretending the
+public page is your data.
 
 It never asks you for your password; you type it into Kite's own page.
 `token.json` stays on your computer. Delete it after the deadline.
@@ -122,7 +132,7 @@ condition builder too.
 | Message | Fix |
 |---|---|
 | `Playwright not installed` | In PyCharm Terminal: `pip install playwright` then `playwright install chromium` |
-| `NOT signed in` | Your login expired mid-run. Run `fetch.py` again and log in in the window that opens |
+| `NOT signed in` | It saved nothing. Run `fetch.py` again and **finish** the Kite login (password + PIN/OTP) until you are back on your dashboard |
 | `[archive] the image host is not responding` | Optional help screenshots only. Your data is saved. Retry later: `python tools\fetch.py --archive` |
 | `no signed-in session detected` | Log in fully in the window that opened (Kite PIN/OTP), then wait |
 | `[login] NOT signed in: … -> https://www.streak.tech/` | Session expired mid-run. Run `fetch.py` again and log in |

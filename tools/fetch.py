@@ -240,9 +240,27 @@ def token_summary(path: Path) -> dict:
         info["keys"] = sorted(ls.keys())[:8] if isinstance(ls, dict) else []
         blob = json.dumps(data).lower()
         info["auth"] = "bearer " in blob or '"authorization"' in blob or '"access_token"' in blob
-    # Live site keeps its session in cookies (httpOnly, not readable by JS), so
-    # local-storage keys like "theme" say nothing. Cookies for the site decide.
-    info["usable"] = info["site_cookies"] > 0 or info["auth"]
+        # useless/expired tokens from earlier runs must not count as "logged in"
+        if len(ls) <= 4 and all(isinstance(v, (int, float, bool)) or
+                                (isinstance(v, str) and v in ("light", "dark", "false", "true"))
+                                for v in (ls.values() if isinstance(ls, dict) else [])):
+            info["auth"] = False
+    # Anonymous cookies (tabex_..., __storejs_..., _ga) are set for EVERY visitor,
+    # so their presence proves nothing. Only a real auth marker counts, or the
+    # "verified" stamp we write once a dashboard really loaded.
+    info["verified"] = bool(isinstance(data, dict) and data.get("verified_signed_in"))
+    has_real_auth = False
+    for c in (items if isinstance(items, list) else []):
+        n = (c.get("name") or "").lower() if isinstance(c, dict) else ""
+        if not n or any(n.startswith(p) for p in
+                        ("tabex_", "__storejs", "_ga", "_gid", "_fbp", "__cf", "theme",
+                         "chart_updated")):
+            continue
+        if any(k in n for k in ("sess", "auth", "token", "jwt", "kf-session", "user",
+                                "kite", "access", "refresh", "uid", "account")):
+            has_real_auth = True
+            break
+    info["usable"] = bool(has_real_auth or info["auth"] or info["verified"])
     return info
 
 
@@ -296,7 +314,8 @@ def storage_state(path: Path) -> dict | None:
 
 def cookies_of(path: Path) -> dict:
     st = storage_state(path)
-    return {c["name"]: c["value"] for c in (st or {}).get("cookies", [])}
+    return {c["name"]: c["value"] for c in (st or {}).get("cookies", [])
+            if isinstance(c, dict) and c.get("name")}
 
 
 def auth_header(path: Path) -> dict:
@@ -313,6 +332,18 @@ def auth_header(path: Path) -> dict:
         return {}
     v = m.group(1)
     return {"Authorization": v if v.lower().startswith("bearer ") else f"Bearer {v}"}
+
+
+def mark_verified(path: Path):
+    """Remember that a real signed-in page loaded, so the next run knows."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data["verified_signed_in"] = True
+            data["verified_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def save_login(cookies, final_url, local: dict, session: dict) -> tuple[Path, Path]:
@@ -363,6 +394,21 @@ LANDING_MARKERS = ("google-play-logo", "app-store-logo", "card-bg-line",
                    "pages/index-")
 
 
+API_PATHS = [
+    "api/strategies", "api/scanners", "api/positions", "api/orders", "api/holdings",
+    "api/watchlists", "api/alerts", "api/profile", "api/user", "api/me",
+    "api/strategy", "api/scanner", "api/trades", "api/tradebook", "api/funds",
+    "api/instruments", "api/dashboard", "api/notifications", "api/live",
+]
+
+ACCOUNT_MARKERS = ("my-strategies", "logout", "log out", "holdings", "order book",
+                   "positions", "watchlist", "my-scanners", "live alerts", "profile")
+# pages a logged-out visitor is sent to / the front door
+OUT_PATHS = ("", "/", "/login", "/signin", "/sign-in", "/auth", "/auth/login",
+             "/kite", "/kite/login", "/connect", "/get-started")
+DOMAIN_HINTS = ("zerodha.com", "kite.trade", "accounts.google", "oauth", "/api/auth")
+
+
 def looks_signed_out(url: str, html: str) -> bool:
     low = (html or "")[:400_000].lower()
     hits = sum(1 for m in LANDING_MARKERS if m in low)
@@ -370,13 +416,16 @@ def looks_signed_out(url: str, html: str) -> bool:
 
 
 def is_login_wall(url: str, body: bytes, ctype: str) -> bool:
-    """A saved login page looks like data but is useless -- stop instead."""
+    """A login wall OR the public landing page looks like data but is useless --
+    never save either one."""
     if "html" not in (ctype or "") and Path(urllib.parse.urlparse(url).path).suffix.lower() not in ("", ".html", ".htm"):
         return False
-    text = body.decode("utf-8", "ignore").lower()
-    if len(text) > 200_000:
-        text = text[:200_000]
-    return any(w in text for w in LOGIN_WALL) and "/dashboard" not in url
+    text = body.decode("utf-8", "ignore").lower()[:400_000]
+    if any(w in text for w in LOGIN_WALL):
+        return True
+    # the signed-in app always mentions your account; the landing page never does
+    markers = sum(1 for m in ACCOUNT_MARKERS if m in text)
+    return ("/dashboard" in url or "/strategy" in url or "/my-" in url) and markers == 0
 
 
 def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
@@ -464,16 +513,20 @@ def do_login(args) -> bool:
             except Exception:
                 break
             path = urllib.parse.urlparse(url).path.rstrip("/") or "/"
+            host = (urllib.parse.urlparse(url).hostname or "").lower()
             body = ""
             try:
                 body = page.inner_text("body")[:2000].lower()
             except Exception:
                 pass
-            signed = (path not in ("", "/", "/login") and "login with kite" not in body
-                      and "sign in" not in body[:200])
+            on_our_site = host.endswith("streak.tech")
+            looks_like_form = any(w in body for w in ("login with kite", "sign in", "password",
+                                                      "pin", "otp", "verify", "continue with"))
+            signed = (on_our_site and path not in OUT_PATHS and not looks_like_form
+                      and any(m in body for m in ACCOUNT_MARKERS))
             if signed:
                 if url == last:
-                    time.sleep(3)  # let the session settle before saving
+                    time.sleep(4)  # let the session settle before saving
                     try:
                         local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
                         session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
@@ -492,6 +545,8 @@ def do_login(args) -> bool:
             except Exception:
                 break
         print("[login] no signed-in session detected -- nothing saved.")
+        print(f"[login] (stopped on {page.url if 'page' in dir() else '?'} -- "
+              f"that was not your Streak dashboard)")
         try:
             browser.close()
         except Exception:
@@ -520,6 +575,9 @@ def run_static(args, token: Path, hosts: set[str]) -> int:
             pass
     headers = auth_header(token)
     queue, seen, saved, failed = [(u, 0) for u in args.pages], set(), 0, 0
+    base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(args.start))
+    verified = False
+    refused = 0
     while queue:
         url, depth = queue.pop(0)
         url = normalise(url)
@@ -534,11 +592,23 @@ def run_static(args, token: Path, hosts: set[str]) -> int:
                                                        **headers})
             with urllib.request.urlopen(req, timeout=args.timeout) as r:
                 body, ctype, final = r.read(), r.headers.get("content-type", ""), r.geturl()
-            if is_page(url, ctype) and looks_signed_out(url, body.decode("utf-8", "ignore")):
-                print(f"[login] {url} returned the PUBLIC home page -- you are not signed in.")
-                print("[login] Nothing saved. Run:  python tools/fetch.py   and log in in the window.")
-                return 2
-            if store(out, url, body, ctype, by_url, hosts, args.rewrite):
+            if is_page(url, ctype) and is_login_wall(url, body, ctype):
+                # just skip this page; the FIRST real page decides whether we are in
+                refused += 1
+                if not verified and refused == 1:
+                    print(f"[login] {url} -> login/public page (skipped)")
+                if not verified and refused >= 3:
+                    print("[login] you are NOT signed in (3 pages in a row asked for a login).")
+                    print("[login] Nothing saved as your data. Run:  python tools/fetch.py  and log in.")
+                    break
+                continue
+            if is_page(url, ctype):
+                if not verified:
+                    verified = True
+                    print(f"[login] ✓ signed in -- {url} is your real page")
+                    mark_verified(token)
+            if store(out, url, body, ctype, by_url, hosts, args.rewrite,
+                     guard=not (verified and "html" in (ctype or ""))):
                 saved += 1
                 if is_data(url, ctype):
                     print(f"  [data] {url} ({len(body):,} bytes)")
@@ -557,8 +627,46 @@ def run_static(args, token: Path, hosts: set[str]) -> int:
             failed += 1
             print(f"  [skip] {url} ({type(e).__name__})")
         time.sleep(args.delay)
+    if verified:
+        saved += sweep_api(out, base, cookies, headers, by_url, hosts, args)
+    elif not by_url:
+        print("[login] could not confirm a signed-in page -- nothing saved.")
+        print("[login] Run:  python tools/fetch.py   and finish the Kite login.")
+        return 2
     finish(out, by_url, saved, failed)
     return 0
+
+
+def sweep_api(out: Path, base: str, cookies: dict, headers: dict, by_url: dict,
+              hosts: set[str], args) -> int:
+    """The app's pages are JavaScript; the account data lives in /api/ answers.
+    Once we know we are signed in, ask the known endpoints directly."""
+    print(f"[data] you are signed in -- asking {len(API_PATHS)} data endpoints")
+    got = 0
+    for path in API_PATHS:
+        url = base + "/" + path
+        if url in by_url:
+            continue
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "Mozilla/5.0 (fetch.py)",
+                "Accept": "application/json",
+                "Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()), **headers})
+            with urllib.request.urlopen(req, timeout=args.timeout) as r:
+                body, ctype = r.read(), r.headers.get("content-type", "")
+                if r.status != 200 or not body:
+                    continue
+                # a 200 HTML answer means "not an API / not signed in": skip it
+                if "html" in ctype.lower():
+                    continue
+                if store(out, url, body, ctype or "application/json", by_url, hosts, args.rewrite):
+                    got += 1
+                    print(f"  [data] {url} ({len(body):,} bytes)")
+        except Exception:
+            continue
+        time.sleep(args.delay)
+    print(f"[data] {got} endpoint(s) had data")
+    return got
 
 
 # ----------------------------------------------------------------- 3) manual
@@ -696,7 +804,7 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
                 html_now = page.content()
             except Exception:
                 html_now = ""
-            if looks_signed_out(url, html_now):
+            if is_login_wall(landed, html_now.encode("utf-8", "ignore"), "text/html"):
                 print(f"[login] you are NOT signed in -- {url} sent the public home page")
                 print("[login] (no account data was saved). Opening the login window...")
                 page.close()
@@ -708,11 +816,13 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
                         page = ctx.new_page()
                         resp.clear()
                         page.on("response", lambda r: resp.append(r))
-                    seen = {u for u in seen if u == url}
-                    queue.insert(0, (url, 0))
+                    # really signed in now -> retry the same page, then carry on
+                    seen = set()
+                    queue.insert(0, (url, depth))
+                    page.on("response", lambda r: resp.append(r))
                     continue
-                print("[login] stopping: log in, then run  python tools/fetch.py  again")
-                break
+                print("[login] stopping: nothing saved. Log in, then run  python tools/fetch.py")
+                return 2
             # Only the page we actually asked for counts; a favicon/sub-asset that
             # bounces to "/" is not a login problem.
             if url.rstrip("/") in (START.rstrip("/"), SITE.rstrip("/")) and (
@@ -726,6 +836,7 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
                 if store(out, url, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
                     saved += 1
                     print(f"[auto] page: {url}")
+                    mark_verified(token)
                 if depth < args.max_depth:
                     for link in links_in(html):
                         n = normalise(link, landed)
@@ -755,6 +866,13 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
                                     queue.append((n, depth + 1))
                 except Exception:
                     continue
+        # ask the data endpoints directly too (the browser only fires what a page uses)
+        try:
+            ck = {c["name"]: c["value"] for c in ctx.cookies()}
+            base_a = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(args.start))
+            saved += sweep_api(out, base_a, ck, auth_header(token), by_url, hosts, args)
+        except Exception:
+            pass
         # refresh token.json only if we still have a real session; never wipe a good one
         try:
             cookies = ctx.cookies()
