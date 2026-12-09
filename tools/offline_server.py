@@ -135,7 +135,14 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
     # from the primary one, e.g. mirror-after-login -> mirror.
     extra_dirs = [d.resolve() for d in (search_dirs or []) if d and Path(d).exists()]
     extra_fallbacks = [d / "index.html" for d in extra_dirs if (d / "index.html").is_file()]
-    root_dir = directory.parent if extra_dirs else directory
+    # When serving a host folder (mirror/www.streak.tech) the mirror root is
+    # its parent; when serving the mirror root itself it IS the root. Getting
+    # this wrong made /dashboard 404 instead of redirecting to the host folder.
+    root_dir = directory.parent if host_relative else directory
+    # Other host folders (e.g. beta.streak.tech while www.streak.tech is at /)
+    # so ONE offline site covers every host you downloaded.
+    sibling_hosts = [d for d in (host_folders(root_dir) if root_dir.is_dir() else [])
+                     if (root_dir / d).resolve() != directory]
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -146,7 +153,21 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
             path = urllib.parse.unquote(parsed.path)
             query = parsed.query
             rel = path.lstrip("/")
-            # 1) Wrong --host? If this path exists under a host folder, go there.
+            # 0) URL starts with another host folder (/beta.streak.tech/...):
+            #    serve it from there so it does not 404 or hit the SPA fallback.
+            if rel and sibling_hosts:
+                head = rel.split("/", 1)[0].rstrip("/")
+                for sib in sibling_hosts:
+                    if head == sib:
+                        inner = rel[len(sib):].lstrip("/")
+                        cand = (root_dir / sib / inner).resolve()
+                        if cand.is_dir():
+                            idx = cand / "index.html"
+                            if inner and idx.is_file():
+                                return self._serve_path(idx)
+                            return self._serve_listing(cand)
+                        if cand.is_file():
+                            return self._serve_path(cand)
             if rel and not path.startswith("/__") and not host_relative:
                 head = rel.split("/", 1)[0]
                 if not (directory / head).exists():
@@ -189,6 +210,13 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
                 if idx.exists():
                     return self._serve_path(idx)
                 return self._serve_listing(fs)
+            if not fs.is_file() and sibling_hosts:
+                for sib in sibling_hosts:
+                    cand = (root_dir / sib / rel).resolve()
+                    if cand.is_file():
+                        return self._serve_path(cand)
+                    if cand.is_dir() and (cand / "index.html").is_file():
+                        return self._serve_path(cand / "index.html")
             if not fs.is_file() and extra_dirs:
                 # page you recorded lives in the other mirror, or shared asset
                 for d in extra_dirs:
@@ -233,7 +261,12 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
             except Exception:
                 return self.send_error(404, "Not in offline mirror")
             rows = []
-            base = str(folder.relative_to(directory)).replace(os_sep(), "/") if folder != directory else ""
+            try:
+                base = str(folder.relative_to(directory)).replace(os_sep(), "/") if folder != directory else ""
+            except ValueError:
+                # listing a sibling host folder (e.g. /beta.streak.tech/ while
+                # / serves www.streak.tech)
+                base = folder.name
             if base:
                 rows.append('<li><a href="../">../</a> (parent folder)</li>')
             for f in names:
@@ -319,6 +352,16 @@ def auto_pick(out: Path) -> tuple[Path, str | None]:
     return out, None
 
 
+def pick_main_host(hosts: list[str]) -> str:
+    """Which host should be at '/': www.streak.tech first, then a host with
+    pages, then alphabetical. The real site's page 1 is www.streak.tech."""
+    for h in hosts:
+        if h.lower() in ("www.streak.tech", "streak.tech"):
+            return h
+    streak = [h for h in hosts if "streak" in h.lower()]
+    return (streak or hosts)[0]
+
+
 def resolve_folder(out: Path, host: str | None) -> tuple[Path, str | None]:
     """Find the folder to serve. Accepts --host as www.streak.tech, streak.tech,
     or a missing --host (picks the only/best host folder). This is what turned
@@ -334,15 +377,17 @@ def resolve_folder(out: Path, host: str | None) -> tuple[Path, str | None]:
             if h.lower() == host.lower() or host.lower() in h.lower():
                 return out / h, h
         return out / host, host  # let print_diagnosis explain
-    # no --host: serve the host folder directly when there is exactly one,
-    # otherwise serve the mirror root (all hosts under /<host>/)
-    streak = [h for h in hosts if "streak" in h] or hosts
-    if len(streak) == 1:
-        print(f"[offline] no --host given; serving host folder '{streak[0]}' at /")
-        return out / streak[0], streak[0]
-    if streak:
-        print(f"[offline] no --host given; serving all hosts: "
-              + ", ".join(f"/{h}/" for h in streak))
+    # no --host: always serve ONE site at / (the main one). Users should not
+    # have to read a folder list just because beta.streak.tech was crawled too.
+    if hosts:
+        chosen = pick_main_host(hosts)
+        if len(hosts) > 1:
+            others = ", ".join(h for h in hosts if h != chosen)
+            print(f"[offline] no --host given; serving '{chosen}' at / "
+                  f"(also in the mirror: {others} -- open /{others.split(', ')[0]}/ for those)")
+        else:
+            print(f"[offline] no --host given; serving host folder '{chosen}' at /")
+        return out / chosen, chosen
     return out, None
 
 

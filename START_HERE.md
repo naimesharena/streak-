@@ -241,6 +241,7 @@ Kite sessions expire overnight — if `--check-login` says NO, run config 1 firs
 | `--check-login` says NO | run config 1 again; wait for `✓ Saved` |
 | 2b shows the marketing page | session expired → log in inside that window |
 | downloader crashes on a link | update the project; it now prints a warning and keeps going |
+| Browser shows a folder list (`beta.streak.tech/`, `www.streak.tech/`) | Update the project — `/` now serves www.streak.tech directly and other hosts stay at `/<host>/`. Old code stopped at the folder list |
 | `404 Not in offline mirror` | `python tools\inspect_mirror.py` |
 | offline site looks unstyled | run config 2 (CSS/JS) or rerun 2b slowly; then config 3 |
 | port 8000 busy | `python tools\offline_server.py --out mirror --also mirror-after-login --host www.streak.tech --port 8080` |
