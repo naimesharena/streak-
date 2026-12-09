@@ -37,8 +37,19 @@ Do it a second time if you want more pages — it adds to what you already have.
 ## Click 2 — `2 Check offline + open site` ▶
 
 - It checks what you recorded, then opens it in your browser.
-- `✗ 1 problem(s)` about a missing image is normal — the page still works.
+- Problems are **grouped by cause**, so you see 3–5 lines, not 120.
+- Icons/fonts missing = harmless, it says so.
 - Ctrl+C / red square stops it.
+
+### If the checker says things are missing
+
+1. `python tools\fetch.py --repair` — fixes the pages you already have (re-links
+   them, strips tracking scripts, adds a starting page). No downloading.
+2. Then open the pages **you missed**: run `fetch.py`, and in the browser open the
+   pages the report mentions (e.g. `/notice`, `/my-scanners`). Close the window.
+
+**To get the whole site, you have to open its menus.** 25 pages means 25 clicks —
+Streak has dozens. Start at the left menu and open every section once.
 
 ---
 

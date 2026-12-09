@@ -36,6 +36,23 @@ _SRCSET = re.compile(r"""srcset\s*=\s*(?:["']([^"']*)["']|([^\s>]+))""", re.I)
 _CSSURL = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.I)
 _JSASSET = re.compile(r"""["']((?:https?://|//|/|[\w][\w.-]*/)[^"'\s\\]+\.(?:js|mjs|css|png|jpe?g|gif|webp|avif|svg|ico|cur|woff2?|ttf|otf|json|wasm))["']""", re.I)
 SKIP = ("mailto:", "tel:", "javascript:", "data:", "blob:", "about:", "#")
+# links that can never work in a saved copy -- not worth reporting
+DEAD_HOSTS = ("plausible.", "analytics-be.", "google-analytics.", "googletagmanager.",
+              "doubleclick.", "sentry.io", "hotjar.", "clarity.ms", "segment.io",
+              "config.streak.tech", "help.streak.tech", "kite.trade", "zerodha.com",
+              "accounts.google", "youtube.com", "twitter.com", "facebook.")
+TEMPLATES = ("__LANG__", "${", "%s", "{{")
+
+
+def ignorable(ref: str) -> bool:
+    low = ref.lower()
+    if any(x in ref for x in TEMPLATES):
+        return True
+    if low in ("/", "//"):
+        return True                      # the site root is not a file
+    if low.endswith(".map"):
+        return True
+    return False
 ASSET_LOOK = re.compile(
     r"""^(?:https?://|//|/|\.\.?/)                    # absolute / root / relative
       | ^[A-Za-z0-9._-]+/[^\s]*$                      # "static/chunks/x.js"
@@ -50,6 +67,12 @@ def utf8():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+
+
+def is_spa_link(ref: str) -> bool:
+    """A client-side route like /chart or /backtest/get -> index.html, not a file."""
+    path = urllib.parse.urlparse(ref).path
+    return bool(path) and "." not in Path(path).name
 
 
 def real_ext(name: str) -> str:
@@ -158,12 +181,14 @@ def problems_in(root: Path, allowed=("streak.tech",)) -> list[str]:
             refs += _JSASSET.findall(text)
         for ref in refs:
             ref = ref.strip()
-            if not ref or ref.startswith(SKIP):
+            if not ref or ref.startswith(SKIP) or ignorable(ref):
                 continue
             if ref.startswith(("http://", "https://", "//")):
                 host = urllib.parse.urlparse("https:" + ref if ref.startswith("//") else ref).hostname or ""
-                if any(host == s or host.endswith("." + s) for s in allowed):
-                    problems.append(f"{fp.relative_to(root)}: still points online: {ref}")
+                if any(host == s or host.endswith("." + s) for s in allowed) and \
+                        not any(d in host for d in DEAD_HOSTS):
+                    if not is_spa_link(ref):
+                        problems.append(f"{fp.relative_to(root)}: still points online: {ref}")
                 continue
             # archive screenshots may not be downloaded yet -> "pending", not broken
             if "assets/uploads/" in ref and (root / "assets").is_dir() and not resolve_ok(fp, ref, root):
@@ -332,11 +357,20 @@ def main(argv=None) -> int:
     if problems:
         missing = [p for p in problems if "BROKEN" in p or "missing file" in p]
         online = [p for p in problems if "points online" in p]
-        print(f"\n✗ {len(problems)} problem(s):")
-        for p in problems[:60]:
-            print("  " + p)
-        if len(problems) > 60:
-            print(f"  … and {len(problems) - 60} more")
+        # group identical causes so you see 5 lines, not 120
+        def cause(line):
+            return line.split("BROKEN link: ")[-1].split("points online: ")[-1]
+        groups: dict[str, list[str]] = {}
+        for line in problems:
+            groups.setdefault(cause(line), []).append(line)
+        print(f"\n✗ {len(problems)} problem(s), {len(groups)} cause(s):")
+        for ref, lines in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+            def page_of(line):
+                parts = [x for x in line.split(":")[0].replace("\\", "/").split("/") if x]
+                return parts[-2] if len(parts) > 1 else (parts[-1] if parts else "?")
+            where = ", ".join(sorted({page_of(ln) for ln in lines})[:4])
+            print(f"  {len(lines):3d}×  {ref}")
+            print(f"        in: {where}")
         print(f"\nSummary: {len(missing)} missing file(s), {len(online)} link(s) still on the live site.")
         trivial = [p for p in missing if any(p.endswith(x) for x in
                                              ("favicon.ico", ".cur", ".ico", ".map", ".woff2"))]

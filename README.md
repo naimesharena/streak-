@@ -71,6 +71,7 @@ Useful extras:
 | `python tools\fetch.py --check-login` | Just tell me if the login still works |
 | `python tools\fetch.py --report` | Just tell me what is already downloaded |
 | `python tools\fetch.py --static` | No browser (uses cookies + token only) |
+| `python tools\fetch.py --repair` | Fix the folder you already have (no download) |
 | `python tools\check.py` | Check only, do not open the site |
 | `python tools\check.py --port 8080` | Port 8000 is busy |
 

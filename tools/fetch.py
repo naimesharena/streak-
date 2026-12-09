@@ -149,8 +149,23 @@ def relative(dest: Path, out: Path) -> str:
         return str(Path(dest).resolve().relative_to(Path(out).resolve()))
 
 
+TRACKER_HOSTS = ("plausible.", "analytics-be.", "google-analytics.", "googletagmanager.",
+                 "doubleclick.", "sentry.io", "hotjar.", "clarity.ms", "segment.io",
+                 "config.streak.tech")
+
+
+def strip_trackers(text: str) -> str:
+    """Analytics/config calls are useless offline and would fail on every open."""
+    for host in TRACKER_HOSTS:
+        text = re.sub(r"<script\b[^>]*" + re.escape(host) + r"[^>]*>\s*</script>\s*",
+                      "", text, flags=re.I)
+        text = re.sub(r"<script\b[^>]*" + re.escape(host) + r"[^>]*/?>", "", text, flags=re.I)
+    return text
+
+
 def rewrite(text: str, base_url: str, out: Path, hosts: set[str]) -> str:
     """Point internal links at the local files so the copy works offline."""
+    text = strip_trackers(text)
     text = re.sub(r"<base\b[^>]*>", "", text, flags=re.I)
     page = local_path(base_url, out)
 
@@ -159,8 +174,12 @@ def rewrite(text: str, base_url: str, out: Path, hosts: set[str]) -> str:
         if not raw or raw.startswith("#") or raw.lower().startswith(SKIP_SCHEMES):
             return raw
         full = normalise(raw, base_url)
-        if not full or not allowed(full, hosts):
+        if not full:
             return raw
+        # Another site is NOT ours: leave it as a normal web link (help.streak.tech
+        # and friends still exist online). Only our own hosts become local paths.
+        if not allowed(full, hosts):
+            return raw if not raw.startswith("//") else "https:" + raw
         frag = urllib.parse.urlparse(urllib.parse.urljoin(base_url, raw)).fragment
         try:
             rel = os.path.relpath(local_path(full, out), page.parent)
@@ -185,6 +204,8 @@ _EXT_OK = re.compile(r"""\.(?:js|mjs|css|map|json|xml|txt|html?|png|jpe?g|gif|we
 
 
 def asset_ref(ref: str) -> bool:
+    if re.search(r"__[A-Z_]+__|\$\{|%[sd]|\{[a-z_]+\}", ref or ""):
+        return False          # __LANG__.9762.js and friends are templates
     """Minified JS is full of non-links (e.src="save", t.href="restore").
     Only keep things that look like a file or a path."""
     ref = (ref or "").strip()
@@ -265,7 +286,16 @@ def token_summary(path: Path) -> dict:
                                 "kite", "access", "refresh", "uid", "account")):
             has_real_auth = True
             break
-    info["usable"] = bool(has_real_auth or info["auth"] or info["verified"])
+    # a 'verified' stamp older than a day is not proof: Streak sessions expire
+    fresh = False
+    if info["verified"] and isinstance(data, dict):
+        try:
+            when = time.mktime(time.strptime(data.get("verified_at", ""), "%Y-%m-%d %H:%M:%S"))
+            fresh = (time.time() - when) < 20 * 3600
+        except Exception:
+            fresh = False
+    info["verified"] = fresh
+    info["usable"] = bool(has_real_auth or info["auth"] or fresh)
     return info
 
 
@@ -337,6 +367,46 @@ def auth_header(path: Path) -> dict:
         return {}
     v = m.group(1)
     return {"Authorization": v if v.lower().startswith("bearer ") else f"Bearer {v}"}
+
+
+def repair(out: Path, hosts: set[str]) -> int:
+    """Re-apply link rewriting to everything already saved (fixes pages saved by
+    older versions that kept absolute / favouring the live site), and make sure
+    opening the folder shows something instead of a 404."""
+    out = Path(out)
+    by_url = load_manifest(out)
+    if not by_url:
+        print(f"[repair] nothing recorded in {out}")
+        return 1
+    fixed = 0
+    for url, e in by_url.items():
+        fp = out / e.get("local_file", "")
+        if not fp.is_file():
+            continue
+        ctype = e.get("content_type", "")
+        if not ("html" in ctype or fp.suffix.lower() in (".html", ".htm", ".css")):
+            continue
+        try:
+            old = fp.read_text(encoding="utf-8", errors="ignore")
+            new = rewrite(old, url, out, hosts)
+            if new != old:
+                fp.write_bytes(new.encode("utf-8"))
+                by_url[url]["bytes"] = len(new.encode("utf-8"))
+                by_url[url]["sha256"] = hashlib.sha256(new.encode("utf-8")).hexdigest()
+                fixed += 1
+        except Exception:
+            continue
+    save_manifest(out, by_url)
+    hosts_dirs = [d for d in out.iterdir() if d.is_dir()] if out.is_dir() else []
+    if hosts_dirs and not (out / "index.html").is_file():
+        links = "".join(f"<li><a href='{d.name}/'>{d.name}</a></li>" for d in hosts_dirs)
+        (out / "index.html").write_text(
+            f"<!doctype html><meta charset='utf-8'><title>Offline copy</title>"
+            f"<h1>Offline copy</h1><ul>{links}</ul>", encoding="utf-8")
+    print(f"[repair] re-linked {fixed} saved file(s) in {out}/")
+    print(f"[repair] pages are under {out}/www.streak.tech/  "
+          f"(open {out}/index.html or use check.py --serve)")
+    return 0
 
 
 def mark_verified(path: Path):
@@ -1163,6 +1233,8 @@ def main(argv=None) -> int:
                     help="(default) you open the pages, it records them")
     ap.add_argument("--static", action="store_true", help="no browser: cookies+token only")
     ap.add_argument("--headless", action="store_true", help="auto mode without a visible window")
+    ap.add_argument("--repair", action="store_true",
+                    help="fix the folder you already have (re-links saves pages, no download)")
     ap.add_argument("--check-login", action="store_true", help="only report the saved login")
     ap.add_argument("--report", action="store_true", help="only report what is already saved")
     ap.add_argument("--cookies", help="cookies.txt alternative to token.json")
@@ -1193,6 +1265,11 @@ def main(argv=None) -> int:
         fetch_archive_images(Path(args.archive), min(args.timeout, 15))
         print(f"Check it:  python tools/check.py {args.archive}")
         return 0
+
+    # --- fix what is already on disk (no downloading at all)
+    if args.repair:
+        hosts = {"streak.tech", "streak.zerodha.com"} | {h.strip().lower() for h in args.extra_host if h.strip()}
+        return repair(Path(args.out), hosts)
 
     # --- report only
     if args.report:
