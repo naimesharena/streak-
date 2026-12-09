@@ -82,8 +82,8 @@ def main() -> int:
         print("  (re-running is safe: it resumes and only fixes/downloads what is missing)")
         return 1
     if any_ok:
-        print("Your offline copy is working. Browse it with config 4, then open")
-        print("http://localhost:8000/  (Ctrl+C in PyCharm stops the server).")
+        print("Your offline copy is working. Run config 4 (it finds your folder")
+        print("automatically) and open http://localhost:8000/  (Ctrl+C stops it).")
         return 0
     print("Folders exist but contain no pages yet — run config 2 or 2b.")
     return 1

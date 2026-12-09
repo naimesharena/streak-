@@ -355,6 +355,10 @@ Only want the files/data and not the HTML snapshots? add `--no-dom`.
 
 ## 6b. Download AFTER-LOGIN data (dashboard API data, not just pages)
 
+> **Only want dashboard data?** This section is your whole workflow:
+> config **1 → 2b → 3 → 4**. Config 2 (`download_streak.py`) and the
+> `mirror/` folder are optional. Config 4 detects your folder automatically.
+
 Pages alone are shells — your real data (strategies, scanners,
 watchlists, holdings, orders) is loaded by API calls after login.
 Capture it with the dedicated tool (PyCharm config **2b**, or):

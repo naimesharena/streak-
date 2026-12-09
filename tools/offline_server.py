@@ -37,6 +37,12 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("text/css", ".css")
 
 
+def real_suffix(name: str) -> str:
+    """Extension ignoring a saved query suffix: index.html__x_1 -> .html."""
+    base = name.split("__", 1)[0]
+    return Path(base).suffix.lower() if "." in base else ""
+
+
 def host_folders(out: Path) -> list[str]:
     """Top-level folders in the mirror that look like saved hosts, e.g.
     www.streak.tech / help.streak.tech / beta.streak.tech."""
@@ -47,7 +53,11 @@ def host_folders(out: Path) -> list[str]:
     for d in sorted(out.iterdir()):
         if not d.is_dir() or d.name.startswith((".", "__")):
             continue
-        if any(d.rglob("*.html")) or any(d.rglob("*.htm")):
+        # Pages can be saved with a query suffix (index.html__defaultType_equity),
+        # which rglob("*.html") does NOT match -- that made a real recording look
+        # empty and the server pick the wrong folder.
+        if any(real_suffix(f.name) in (".html", ".htm")
+               for f in d.rglob("*") if f.is_file()):
             found.append(d.name)
     return found
 
@@ -291,6 +301,24 @@ def os_sep():
     return os.sep
 
 
+MIRROR_CANDIDATES = ("mirror", "mirror-after-login", "archive")
+
+
+def auto_pick(out: Path) -> tuple[Path, str | None]:
+    """--out was not given (or that folder is missing/empty): use whichever
+    folder you actually downloaded. 'Only after-login data' users never create
+    mirror/, so assuming it would mean a 404 for them."""
+    out = Path(out)
+    if host_folders(out):      # requested folder has pages -> use it, no guessing
+        return out, None
+    for name in MIRROR_CANDIDATES:
+        cand = out.parent / name if out.name == name else Path(name)
+        if cand.is_dir() and host_folders(cand):
+            print(f"[offline] --out {out} not found/empty; using {cand} instead")
+            return cand, None
+    return out, None
+
+
 def resolve_folder(out: Path, host: str | None) -> tuple[Path, str | None]:
     """Find the folder to serve. Accepts --host as www.streak.tech, streak.tech,
     or a missing --host (picks the only/best host folder). This is what turned
@@ -321,13 +349,22 @@ def resolve_folder(out: Path, host: str | None) -> tuple[Path, str | None]:
 def build_server(out: Path, host: str | None, bind: str, port: int,
                  also: list[str] | None = None) -> ThreadingHTTPServer:
     out = Path(out)
-    # extra mirrors are searched at the same host-relative place
+    out, _picked = auto_pick(out)
+    directory, host = resolve_folder(out, host)   # FIRST: need the real host name
+    # Other mirrors are searched at the same host-relative place. When you did
+    # not pass --also, borrow automatically from the companion folder:
+    # mirror-after-login <- mirror (shared JS/CSS/images) and vice versa (pages).
+    pairs = {"mirror": ["mirror-after-login"], "mirror-after-login": ["mirror"]}
+    auto_also = []
+    for name in pairs.get(out.name, []):
+        cand = out.parent / name
+        if cand.is_dir() and str(cand) not in [str(Path(x)) for x in (also or [])]:
+            auto_also.append(cand)
+            print(f"[offline] also serving missing files from {cand} (automatic)")
     search = []
-    for extra in (also or []):
+    for extra in list(also or []) + auto_also:
         search.append(Path(extra) / host if host else Path(extra))
-    directory, host = resolve_folder(out, host)
     if host:
-        search = [Path(extra) / host for extra in (also or [])]
         if not directory.exists():
             # Not fatal: print what IS in the mirror and serve the root so the
             # user sees a listing instead of a dead 404.
@@ -344,7 +381,9 @@ def build_server(out: Path, host: str | None, bind: str, port: int,
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Serve a streak mirror offline (SPA fallback included).")
-    ap.add_argument("--out", default="mirror", help="mirror directory from download_streak.py")
+    ap.add_argument("--out", default="mirror",
+                    help="mirror directory. Default mirror; if that folder is missing/empty the "
+                         "server uses whichever you have (mirror-after-login / archive)")
     ap.add_argument("--host", help="serve this host at / (e.g. www.streak.tech); omit to serve all hosts under /<host>/")
     ap.add_argument("--also", "--extra", dest="also", action="append", default=[], metavar="MIRROR",
                     help="second mirror to look in when a file is missing here, e.g. --out mirror-after-login --also mirror (repeatable)")

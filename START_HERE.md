@@ -20,6 +20,31 @@ Both are navigated with one command (config 4) at `http://localhost:8000/`.
 
 ---
 
+## ⚡ If you only want the data INSIDE the dashboard (after login)
+
+Then **skip Step 2 entirely** and do this:
+
+| # | Run | Why |
+|---|---|---|
+| 1 | `1 Login and Save Token (FIRST)` | saves `token.json` |
+| 2 | `2b Download After-Login Data (Manual Click)` | **this is the download** — click every dashboard page you need |
+| 3 | `3 Check Offline Links` (config 3 / `check_all.py`) | proves every link works offline |
+| 4 | `4 Run Offline Website (your download, auto)` | finds your folder by itself — no `--host`, no `mirror` needed |
+
+You do **not** need `download_streak.py`, you do **not** need `mirror\`.
+Config 2b saves the dashboard pages **and** the JavaScript/CSS/fonts/API JSON
+they need, so the copy works offline on its own. Check what it captured:
+
+```bat
+python tools\download_after_login.py --report
+```
+
+Inside 2b, click all of these at least once so their data is recorded:
+**Home, Positions, Orders, Holdings, Strategies (list + open one), Scanners
+(list + open one), Watchlists, Scalper, Technicals, profile/settings menu.**
+
+---
+
 ## Step 0 — One-time setup (do this once, now)
 
 1. Open the project folder in PyCharm:
