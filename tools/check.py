@@ -338,8 +338,12 @@ def main(argv=None) -> int:
         if len(problems) > 60:
             print(f"  … and {len(problems) - 60} more")
         print(f"\nSummary: {len(missing)} missing file(s), {len(online)} link(s) still on the live site.")
-        if missing:
-            print("Fix: run the fetch again -- it resumes and only gets what is missing:")
+        trivial = [p for p in missing if any(p.endswith(x) for x in
+                                             ("favicon.ico", ".cur", ".ico", ".map", ".woff2"))]
+        if missing and len(trivial) == len(missing):
+            print("Only icons/fonts are missing -- harmless, the pages work.")
+        elif missing:
+            print("Fix: run the fetch again and open the missing pages yourself:")
             print("     python tools/fetch.py")
         if online:
             print("Fix: python tools/fetch.py   (rewrites links so they work offline)")

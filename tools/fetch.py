@@ -79,11 +79,16 @@ _ROUTE = re.compile(r"""["'](/[a-z][\w\-/]*)["']""", re.I)
 
 # ------------------------------------------------------------------ helpers
 def utf8():
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    # PyCharm buffers pipes: without line buffering you only see the log at the end
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace",
+                               line_buffering=True, write_through=True)
+        except Exception:
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 
 def origin(u: str) -> str:
@@ -669,13 +674,13 @@ def sweep_api(out: Path, base: str, cookies: dict, headers: dict, by_url: dict,
     return got
 
 
-# ------------------------------------------------------------- 3) manual (default)
 verified_state = {"ok": False}
 
 
+# ------------------------------------------------------------- 3) manual (default)
 def run_manual(args, token: Path, hosts: set[str]) -> int:
-    """YOU drive the browser. Every page you open is saved, plus every file and
-    API answer it loads. Nothing is clicked for you."""
+    """YOU drive the browser. Every page you open -- in any tab -- is saved,
+    plus every file and API answer it loads. Nothing is clicked for you."""
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -687,108 +692,173 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     by_url = load_manifest(out) if args.resume else {}
     state = storage_state(token)
-    print("=" * 70)
-    print("MANUAL FETCH -- you click, it records.")
-    print("  1. A browser window opens on your dashboard.")
-    print("  2. Click/open EVERY page you want (menus, strategies, scanners...).")
-    print("  3. Come back to this PyCharm window and press ENTER to finish.")
-    print("It never clicks anything for you. Ctrl+C also finishes.")
-    print("=" * 70)
-    seen_resp: list = []
-    saved, skipped = 0, 0
-    visited: set[str] = set()
+    print("=" * 70, flush=True)
+    print("MANUAL FETCH -- you click, it records.", flush=True)
+    print("  1. A browser window opens on your dashboard.", flush=True)
+    print("  2. Open every page you want in that window (new tabs are fine).", flush=True)
+    print("  3. When you are done, CLOSE the browser window.", flush=True)
+    print("     (or press ENTER here, or Ctrl+C -- whatever is easiest)", flush=True)
+    print("=" * 70, flush=True)
+
+    seen: list = []
+    saved = {"n": 0}
+    visited: set = set()
+    stop = {"why": ""}
+
+    def record_page(pg):
+        try:
+            cur = pg.url
+        except Exception:
+            return
+        if not cur or cur in visited or not is_page(cur, "text/html"):
+            return
+        try:
+            html = pg.content()
+        except Exception as ex:
+            print(f"[manual] could not read {cur} ({type(ex).__name__}) -- will retry",
+                  flush=True)
+            return
+        if is_login_wall(cur, html.encode("utf-8", "ignore"), "text/html"):
+            print(f"[manual] {cur} -> login page (not saved)", flush=True)
+            visited.add(cur)
+            return
+        if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
+            visited.add(cur)
+            saved["n"] += 1
+            print(f"[manual] PAGE  {cur}", flush=True)
+            mark_verified(token)
+            if not verified_state["ok"] and any(m in html.lower() for m in ACCOUNT_MARKERS):
+                verified_state["ok"] = True
+
+    def record_files():
+        while seen:
+            r = seen.pop(0)
+            try:
+                if r.status != 200:
+                    continue
+                ctype = (r.headers or {}).get("content-type", "")
+                hostname = urllib.parse.urlparse(r.url).hostname or ""
+                if any(s in hostname for s in SKIP_HOSTS):
+                    continue
+                suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
+                if not (is_data(r.url, ctype) or suffix in ASSET_EXTS or "html" in ctype
+                        or suffix in ("", ".html")):
+                    continue
+                if r.url in by_url and not is_data(r.url, ctype):
+                    continue                      # already have it
+                body = r.body()
+                if is_page(r.url, ctype) and is_login_wall(r.url, body, ctype):
+                    continue
+                if store(out, r.url, body, ctype, by_url, hosts, args.rewrite,
+                         guard=is_page(r.url, ctype)):
+                    saved["n"] += 1
+                    kind = "DATA " if is_data(r.url, ctype) else "file "
+                    print(f"          {kind}{r.url}", flush=True)
+                if suffix in (".js", ".mjs", ".css") or "json" in ctype:
+                    for link in links_in(body.decode("utf-8", "ignore"), strict=True):
+                        n = normalise(link, r.url)
+                        if n and allowed(n, hosts) and n not in by_url:
+                            fetch_one(out, n, ctx, by_url, hosts, args)
+            except Exception:
+                continue
+
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
         ctx = browser.new_context(storage_state=state) if state else browser.new_context()
-        page = ctx.new_page()
-        page.on("response", lambda r: seen_resp.append(r))
+
+        def attach(pg):
+            # works for the first tab AND any new tab you open
+            pg.on("response", lambda r: seen.append(r))
+
+        ctx.on("page", lambda pg: (attach(pg), print("[manual] new tab opened", flush=True)))
+        first = ctx.new_page()
+        attach(first)
         try:
-            page.goto(args.start, wait_until="domcontentloaded", timeout=60000)
+            first.goto(args.start, wait_until="domcontentloaded", timeout=60000)
         except Exception:
             pass
 
-        stopped = {"done": False}
+        # ENTER is a bonus. In PyCharm's Run window stdin is often CLOSED: reading
+        # it returns "" immediately. Treating that as "ENTER pressed" is what made
+        # manual mode quit before you clicked anything -- so only a REAL line counts.
+        def wait_for_enter():
+            eof = 0
+            while not stop["why"]:
+                try:
+                    line = sys.stdin.readline()
+                except Exception:
+                    return
+                if line == "":
+                    eof += 1
+                    if eof >= 3:      # no keyboard here: window closing is the way
+                        return
+                    time.sleep(0.5)
+                    continue
+                stop["why"] = "ENTER"
+                return
+
         try:
             import threading
-            threading.Thread(target=lambda: (sys.stdin.readline(), stopped.__setitem__("done", True)),
-                             daemon=True).start()
+            threading.Thread(target=wait_for_enter, daemon=True).start()
         except Exception:
             pass
 
-        while not stopped["done"]:
-            # 1) the page you are looking at
+        import time as _time
+        last_report = _time.time()
+        while True:
             try:
-                cur = page.url
-            except Exception:
-                break
-            if cur and is_page(cur, "text/html") and cur not in visited:
+                if not browser.is_connected():
+                    stop["why"] = "browser window closed"
+                    break
+                pages = [p for p in ctx.pages if not p.is_closed()]
+                if not pages:
+                    stop["why"] = "browser window closed"
+                    break
+                for pg in pages:
+                    record_page(pg)
+                record_files()
+                if stop["why"]:
+                    break
+                pages[0].wait_for_timeout(400)
+            except Exception as ex:
+                msg = str(ex).lower()
+                if "closed" in msg or "disconnected" in msg:
+                    stop["why"] = "browser window closed"
+                    break
+                # a single page hiccup must not end your session
+                print(f"[manual] (skipped a hiccup: {type(ex).__name__})", flush=True)
                 try:
-                    html = page.content()
-                    if is_login_wall(cur, html.encode("utf-8", "ignore"), "text/html"):
-                        print(f"[manual] {cur} -> login page (not saved)")
-                    elif store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
-                        visited.add(cur)
-                        saved += 1
-                        print(f"[manual] PAGE  {cur}")
-                        mark_verified(token)
-                        if not verified_state["ok"] and any(m in html.lower() for m in ACCOUNT_MARKERS):
-                            verified_state["ok"] = True
+                    pages[0].wait_for_timeout(600)
                 except Exception:
-                    pass
+                    stop["why"] = "browser window closed"
+                    break
+            if _time.time() - last_report > 8:
+                last_report = _time.time()
+                print(f"[manual] watching… {len(visited)} page(s), {len(by_url)} file(s) "
+                      f"recorded so far", flush=True)
 
-            # 2) everything that page asked for (JS, CSS, images, API answers)
-            while seen_resp:
-                r = seen_resp.pop(0)
-                try:
-                    if r.status != 200:
-                        continue
-                    ctype = (r.headers or {}).get("content-type", "")
-                    hostname = urllib.parse.urlparse(r.url).hostname or ""
-                    if any(s in hostname for s in SKIP_HOSTS):
-                        continue
-                    suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
-                    if not (is_data(r.url, ctype) or suffix in ASSET_EXTS
-                            or "html" in ctype or suffix in ("", ".html")):
-                        continue
-                    body = r.body()
-                    already = r.url in by_url
-                    if is_page(r.url, ctype) and is_login_wall(r.url, body, ctype):
-                        continue
-                    if already and not is_data(r.url, ctype):
-                        continue          # same page/CSS/JS seen again: nothing to do
-                    if store(out, r.url, body, ctype, by_url, hosts, args.rewrite,
-                             guard=is_page(r.url, ctype)):
-                        saved += 1
-                        kind = "DATA " if is_data(r.url, ctype) else "file "
-                        print(f"          {kind}{r.url}")
-                    # webpack chunk maps name files the page never requests itself
-                    if suffix in (".js", ".mjs", ".css") or "json" in ctype:
-                        for link in links_in(body.decode("utf-8", "ignore"), strict=True):
-                            n = normalise(link, r.url)
-                            if n and allowed(n, hosts) and n not in by_url:
-                                fetch_one(out, n, ctx, by_url, hosts, args)
-                except Exception:
-                    skipped += 1
-            try:
-                page.wait_for_timeout(500)
-            except Exception:
-                break
-
-        print("\n[manual] finishing... (saving what you opened)")
+        print(f"\n[manual] finished ({stop['why'] or 'stopped'}) -- {len(visited)} page(s), "
+              f"{len(by_url)} file(s)", flush=True)
+        record_files()      # last few responses
         try:
-            ck = {c["name"]: c["value"] for c in ctx.cookies()}
             if any("streak" in (c.get("domain") or "") for c in ctx.cookies()):
-                local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
-                session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
-                save_login(ctx.cookies(), page.url, local, session)
-                print("[login] token.json updated")
+                pg = (ctx.pages or [None])[0]
+                local = pg.evaluate("() => Object.fromEntries(Object.entries(localStorage))") if pg else {}
+                session = pg.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") if pg else {}
+                save_login(ctx.cookies(), pg.url if pg else args.start, local or {}, session or {})
+                print("[login] token.json updated", flush=True)
         except Exception:
             pass
         try:
             browser.close()
         except Exception:
             pass
-    finish(out, by_url, saved, skipped, verified=verified_state["ok"])
+    if not visited:
+        print("\nNothing was recorded. If you clicked pages, your browser window may have",
+              flush=True)
+        print("been closed too early -- run it again and keep the window open while you click.",
+              flush=True)
+    finish(out, by_url, saved["n"], 0, verified=verified_state["ok"])
     return 0
 
 

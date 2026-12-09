@@ -8,10 +8,16 @@
    (password → PIN/OTP) until **your own dashboard** appears.
 2. Then that **same window stays open for you to use**. It does not click anything.
    **You** open every page you want: dashboard, My Strategies, a strategy, scanners,
-   orders, positions, holdings, charts… whatever matters to you.
-   Everything you open is recorded, plus the files and data each page loads.
-3. When you are done, come back to **PyCharm** and press **ENTER** in that window.
-   (Ctrl+C also finishes.)
+   orders, positions, holdings, charts… whatever matters to you. New tabs are fine.
+   Everything you open is recorded **as you go**, plus the files and data each page loads.
+3. When you are done, **close the browser window**. That's how it knows to finish.
+   (Ctrl+C in PyCharm also works. ENTER works too, if your window accepts typing.)
+
+Every ~8 seconds it prints how much it has so far, so you can see it working:
+
+```
+[manual] watching… 3 page(s), 47 file(s) recorded so far
+```
 
 ```
 ======================================================================
