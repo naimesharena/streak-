@@ -53,6 +53,11 @@ ROUTES = [
     "/scalper", "/technicals", "/profile", "/settings",
     "/strategy?defaultType=equity", "/strategy?defaultType=options",
 ]
+# third-party tracking/config calls that are not useful offline
+SKIP_HOSTS = ("plausible.", "google-analytics.", "googletagmanager.", "doubleclick.",
+              "sentry.io", "hotjar.", "clarity.ms", "facebook.", "segment.io",
+              "analytics-be.", "config.streak.tech")
+
 ASSET_EXTS = {".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp",
               ".avif", ".svg", ".ico", ".cur", ".woff", ".woff2", ".ttf", ".otf",
               ".eot", ".json", ".xml", ".txt", ".map", ".wasm", ".mp4", ".webm", ".pdf"}
@@ -164,9 +169,9 @@ def rewrite(text: str, base_url: str, out: Path, hosts: set[str]) -> str:
     return text
 
 
-_PATHISH = re.compile("""^(?:https?://|//|/|\.\.?/|[\w.-]+/)""")
-_EXT_OK = re.compile("""\.(?:js|mjs|css|map|json|xml|txt|html?|png|jpe?g|gif|webp|avif|svg|ico|cur|
-                          woff2?|ttf|otf|eot|wasm|mp4|webm|pdf)$""", re.I | re.X)
+_PATHISH = re.compile(r"""^(?:https?://|//|/|\.\.?/|[\w.-]+/)""")
+_EXT_OK = re.compile(r"""\.(?:js|mjs|css|map|json|xml|txt|html?|png|jpe?g|gif|webp|avif|svg|ico|cur|
+                           woff2?|ttf|otf|eot|wasm|mp4|webm|pdf)$""", re.I | re.X)
 
 
 def asset_ref(ref: str) -> bool:
@@ -230,7 +235,9 @@ def token_summary(path: Path) -> dict:
         info["keys"] = sorted(ls.keys())[:8] if isinstance(ls, dict) else []
         blob = json.dumps(data).lower()
         info["auth"] = "bearer " in blob or '"authorization"' in blob or '"access_token"' in blob
-    info["usable"] = info["site_cookies"] > 0 or info["keys"] or info["auth"]
+    # Live site keeps its session in cookies (httpOnly, not readable by JS), so
+    # local-storage keys like "theme" say nothing. Cookies for the site decide.
+    info["usable"] = info["site_cookies"] > 0 or info["auth"]
     return info
 
 
@@ -359,7 +366,7 @@ def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
           hosts: set[str], rewrite_links: bool = True, guard: bool = True) -> bool:
     if not body or not allowed(url, hosts):
         return False
-    if guard and is_login_wall(url, body, ctype):
+    if guard and is_page(url, ctype) and is_login_wall(url, body, ctype):
         print(f"    [login] {url} is the LOGIN page, not your data -- not saved.")
         raise PermissionError("login wall")
     return _store_file(out, url, body, ctype, by_url, rewrite_links)
@@ -387,9 +394,18 @@ def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
     return True
 
 
+PAGE_EXTS = {"", ".html", ".htm", ".php", ".aspx"}
+
+
 def is_page(url: str, ctype: str) -> bool:
+    """Only real pages. An .svg/.js/.json/.ico that arrives as text/html
+    (which is what made fetch.py open StreakLogo.svg as a page) is NOT one."""
     ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
-    return "html" in (ctype or "") or ext in (".html", ".htm") or (not ext and "json" not in ctype)
+    if ext not in PAGE_EXTS:
+        return False
+    if is_data(url, ctype or ""):
+        return False
+    return "html" in (ctype or "") or ext in (".html", ".htm")
 
 
 def is_data(url: str, ctype: str) -> bool:
@@ -513,8 +529,9 @@ def run_static(args, token: Path, hosts: set[str]) -> int:
                         if n and allowed(n, hosts) and n not in seen:
                             queue.append((n, depth + 1))
         except PermissionError:
-            print("[login] your saved login has expired. Run:  python tools/fetch.py   (then log in)")
-            return 2
+            print("[login] your saved login has expired -- stopping the page crawl.")
+            print("[login] Run:  python tools/fetch.py    (a window opens so you can log in)")
+            break
         except Exception as e:
             failed += 1
             print(f"  [skip] {url} ({type(e).__name__})")
@@ -648,8 +665,13 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
             except Exception:
                 continue
             landed = page.url
-            if is_page(landed, "text/html") and ("/login" in landed or landed.rstrip("/") in ("", SITE)):
-                print(f"[login] NOT signed in: {url} -> {landed}. Run without --static once to log in.")
+            # Only the page we actually asked for counts; a favicon/sub-asset that
+            # bounces to "/" is not a login problem.
+            if url.rstrip("/") in (START.rstrip("/"), SITE.rstrip("/")) and (
+                    "/login" in landed or landed.rstrip("/") in ("", "/", SITE.rstrip("/"))):
+                print(f"[login] NOT signed in: {url} -> {landed}")
+                print("[login] your saved login has expired. Run:  python tools/fetch.py")
+                print("        (leave it running -- a window opens so you can log in)")
                 break
             try:
                 html = page.content()
@@ -670,6 +692,8 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
                         continue
                     ctype = (r.headers or {}).get("content-type", "")
                     suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
+                    if any(s in (urllib.parse.urlparse(r.url).hostname or "") for s in SKIP_HOSTS):
+                        continue
                     if is_data(r.url, ctype) or suffix in ASSET_EXTS:
                         body = r.body()
                         if store(out, r.url, body, ctype, by_url, hosts, args.rewrite):
@@ -683,12 +707,18 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
                                     queue.append((n, depth + 1))
                 except Exception:
                     continue
+        # refresh token.json only if we still have a real session; never wipe a good one
         try:
-            local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
-            session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
-            save_login(ctx.cookies(), page.url, local, session)
-        except Exception:
-            pass
+            cookies = ctx.cookies()
+            if any("streak" in (c.get("domain") or "") for c in cookies):
+                local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
+                session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
+                save_login(cookies, page.url, local, session)
+                print(f"[login] refreshed {ROOT / 'token.json'} (still signed in)")
+            else:
+                print("[login] left token.json alone (no session cookies in this run)")
+        except Exception as ex:
+            print(f"[login] left token.json alone ({type(ex).__name__})")
         try:
             browser.close()
         except Exception:
@@ -706,7 +736,7 @@ _ARCH_ATTR = re.compile(r'(src|data-original)\s*=\s*["\']([^"\']+)["\']', re.I)
 def fetch_archive_images(folder: Path, timeout: float = 30) -> int:
     """Every help-page screenshot the archive is missing -> assets/uploads/.
     Public files, so no login is needed. Safe to run again (skips existing)."""
-    got = failed = skipped = 0
+    got = failed = skipped = streak = 0
     for fp in sorted(folder.rglob("*.html")):
         text = fp.read_text(encoding="utf-8", errors="ignore")
         for tag in _ARCH_SRC.findall(text):
@@ -727,10 +757,17 @@ def fetch_archive_images(folder: Path, timeout: float = 30) -> int:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(body)
                 got += 1
+                streak = 0
                 print(f"  [img] {remote.rsplit('/', 1)[-1]}  ({len(body):,} bytes)")
             except Exception as ex:
                 failed += 1
-                print(f"  [img] FAILED {remote} -- {ex}")
+                streak += 1
+                print(f"  [img] FAILED {remote.rsplit('/', 1)[-1]}")
+                if streak >= 5:
+                    print("[archive] the image host is not responding -- skipping the rest.")
+                    print("          Your data download is NOT affected. Try again later:")
+                    print("          python tools/fetch.py --archive")
+                    return 1
     print(f"[archive] screenshots: {got} downloaded, {skipped} already there"
           + (f", {failed} failed" if failed else "") + f" -> {folder}/assets/uploads/")
     return 0 if not failed else 1
@@ -743,8 +780,10 @@ def finish(out: Path, by_url: dict, saved: int, failed: int):
                 if is_page(e["url"], e.get("content_type", "")) or "__" in Path(e["local_file"]).name)
     data = sum(1 for e in by_url.values() if is_data(e["url"], e.get("content_type", "")))
     js = sum(1 for e in by_url.values() if Path(e["url"]).suffix.lower() in (".js", ".mjs", ".css"))
+    total_now = sum(1 for e in by_url.values()
+                    if e.get("local_file") and (out / e["local_file"]).exists())
     print(f"\nDone. This run added {saved} file(s)" + (f", {failed} skipped/failed" if failed else "")
-          + f". Total: {len(by_url)} files ({pages} pages, {data} data/API, {js} JS/CSS).")
+          + f". Saved on disk: {total_now} files ({pages} pages, {data} data/API, {js} JS/CSS).")
     print(f"Summary page: {out}/index.html")
     print("Next:  python tools/check.py --serve      (verify + open offline)")
 
@@ -817,18 +856,12 @@ def main(argv=None) -> int:
     token = resolve_token(args.token)
 
     # --- screenshots for the offline archive: public files, no login needed.
-    # Runs on every fetch (it only downloads what is missing), and alone with
-    # --archive. Never fails the run.
-    arch_dir = Path(args.archive) if args.archive else Path("archive")
-    if args.archive or (arch_dir / "index.html").is_file():
-        print(f"[archive] checking screenshots in {arch_dir} ...")
-        try:
-            fetch_archive_images(arch_dir, args.timeout)
-        except Exception as ex:
-            print(f"[archive] skipped ({type(ex).__name__})")
-        if args.archive:
-            print(f"Check it:  python tools/check.py {arch_dir}")
-            return 0
+    # Alone with --archive.
+    if args.archive:
+        print(f"[archive] filling in missing screenshots in {args.archive} ...")
+        fetch_archive_images(Path(args.archive), min(args.timeout, 15))
+        print(f"Check it:  python tools/check.py {args.archive}")
+        return 0
 
     # --- report only
     if args.report:
@@ -876,10 +909,23 @@ def main(argv=None) -> int:
 
     if args.static:
         print(f"[fetch] static mode (no browser) -> {out}/")
-        return run_static(args, token, hosts)
-    if args.manual:
-        return run_manual(args, token, hosts)
-    return run_auto(args, token, hosts)
+        rc = run_static(args, token, hosts)
+    elif args.manual:
+        rc = run_manual(args, token, hosts)
+    else:
+        rc = run_auto(args, token, hosts)
+    archive_images_last(args)
+    return rc
+
+
+def archive_images_last(args):
+    """Help-page screenshots, done AFTER your data is safe. Optional: a slow or
+    blocked host must never spoil the run."""
+    folder = Path("archive")
+    if not (folder / "index.html").is_file():
+        return
+    print(f"\n[archive] optional: filling in help screenshots in {folder}/ (Ctrl+C skips)")
+    fetch_archive_images(folder, min(args.timeout, 12))
 
 
 if __name__ == "__main__":

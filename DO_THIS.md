@@ -39,6 +39,8 @@ Other names you might see in old notes, and what they are now:
 | Message | Do |
 |---|---|
 | `Playwright not installed` | `pip install playwright` then `playwright install chromium` |
+| `NOT signed in` after `[auto]` | your login expired mid-run → run `python tools\fetch.py` again, log in when the window opens |
+| `[archive] the image host is not responding` | optional help screenshots only — your data is already saved; retry later with `python tools\fetch.py --archive` |
 | `your saved login has expired` | `python tools\fetch.py` and log in again |
 | `✗ N problem(s)` | `python tools\fetch.py` again (only gets what is missing) |
 | `folder not found: mirror-after-login` | you have not fetched yet → click 1 |

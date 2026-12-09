@@ -122,6 +122,8 @@ condition builder too.
 | Message | Fix |
 |---|---|
 | `Playwright not installed` | In PyCharm Terminal: `pip install playwright` then `playwright install chromium` |
+| `NOT signed in` | Your login expired mid-run. Run `fetch.py` again and log in in the window that opens |
+| `[archive] the image host is not responding` | Optional help screenshots only. Your data is saved. Retry later: `python tools\fetch.py --archive` |
 | `no signed-in session detected` | Log in fully in the window that opened (Kite PIN/OTP), then wait |
 | `[login] NOT signed in: … -> https://www.streak.tech/` | Session expired mid-run. Run `fetch.py` again and log in |
 | `✗ N problem(s)` from check.py | Run `fetch.py` again — it fetches only what is missing |
