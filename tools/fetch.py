@@ -46,12 +46,17 @@ OUT = "mirror-after-login"
 
 # Pages worth grabbing automatically (the app's own menus). Cheap and safe:
 # we only NAVIGATE to them -- nothing is ever clicked, so no order is placed.
+# every known page of the signed-in app. A missing one is simply skipped, so the
+# list can be generous: this is what makes "your data" complete in one run.
 ROUTES = [
-    "/dashboard", "/my-strategies", "/discover-strategies",
-    "/my-scanners", "/discover-scanners", "/live-alerts", "/live-trades",
-    "/markets", "/orders", "/positions", "/holdings", "/watchlists",
-    "/scalper", "/technicals", "/profile", "/settings",
+    "/dashboard", "/my-strategies", "/discover-strategies", "/strategy",
     "/strategy?defaultType=equity", "/strategy?defaultType=options",
+    "/strategy?defaultType=futures", "/strategy?defaultType=commodity",
+    "/my-scanners", "/discover-scanners", "/scanner",
+    "/live-alerts", "/live-trades", "/live-backtest", "/backtest",
+    "/markets", "/orders", "/positions", "/holdings", "/watchlists",
+    "/scalper", "/technicals", "/option-chain", "/profile", "/settings",
+    "/notifications", "/funds", "/reports", "/tradebook", "/dashboard/orders",
 ]
 # third-party tracking/config calls that are not useful offline
 SKIP_HOSTS = ("plausible.", "google-analytics.", "googletagmanager.", "doubleclick.",
@@ -351,6 +356,18 @@ def save_manifest(out: Path, by_url: dict):
 
 LOGIN_WALL = ("login with kite", "sign in to streak", "session expired")
 
+# markers of the PUBLIC landing page. If the dashboard shows these instead of
+# your account, you are not signed in -- whatever the cookies look like.
+LANDING_MARKERS = ("google-play-logo", "app-store-logo", "card-bg-line",
+                   "scalper-card-bg", "strategies-card-bg", "backtest-card-bg",
+                   "pages/index-")
+
+
+def looks_signed_out(url: str, html: str) -> bool:
+    low = (html or "")[:400_000].lower()
+    hits = sum(1 for m in LANDING_MARKERS if m in low)
+    return hits >= 2 and "/dashboard" in (url or "")
+
 
 def is_login_wall(url: str, body: bytes, ctype: str) -> bool:
     """A saved login page looks like data but is useless -- stop instead."""
@@ -517,6 +534,10 @@ def run_static(args, token: Path, hosts: set[str]) -> int:
                                                        **headers})
             with urllib.request.urlopen(req, timeout=args.timeout) as r:
                 body, ctype, final = r.read(), r.headers.get("content-type", ""), r.geturl()
+            if is_page(url, ctype) and looks_signed_out(url, body.decode("utf-8", "ignore")):
+                print(f"[login] {url} returned the PUBLIC home page -- you are not signed in.")
+                print("[login] Nothing saved. Run:  python tools/fetch.py   and log in in the window.")
+                return 2
             if store(out, url, body, ctype, by_url, hosts, args.rewrite):
                 saved += 1
                 if is_data(url, ctype):
@@ -647,7 +668,13 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
     state = storage_state(token)
     queue = [(normalise(u, SITE), 0) for u in args.pages]
     seen, saved = set(), 0
-    print(f"[auto] fetching {len(queue)} page(s) + their files into {out}/")
+    if args.all_pages:
+        print(f"[auto] automatic: {len(queue)} known pages (dashboard, orders, positions, "
+              f"strategies, scanners, alerts, ...)")
+    else:
+        print(f"[auto] automatic: 1 page ({args.start}) + every file it loads")
+        print("[auto] it also follows the links that page shows (menu, cards, tabs)")
+    print(f"[auto] saving into {out}/   (signing-in is already done)")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=args.headless)
         ctx = browser.new_context(storage_state=state) if state else browser.new_context()
@@ -665,6 +692,27 @@ def run_auto(args, token: Path, hosts: set[str]) -> int:
             except Exception:
                 continue
             landed = page.url
+            try:
+                html_now = page.content()
+            except Exception:
+                html_now = ""
+            if looks_signed_out(url, html_now):
+                print(f"[login] you are NOT signed in -- {url} sent the public home page")
+                print("[login] (no account data was saved). Opening the login window...")
+                page.close()
+                if do_login(args):
+                    state = storage_state(token)
+                    if state:
+                        ctx.close()
+                        ctx = browser.new_context(storage_state=state)
+                        page = ctx.new_page()
+                        resp.clear()
+                        page.on("response", lambda r: resp.append(r))
+                    seen = {u for u in seen if u == url}
+                    queue.insert(0, (url, 0))
+                    continue
+                print("[login] stopping: log in, then run  python tools/fetch.py  again")
+                break
             # Only the page we actually asked for counts; a favicon/sub-asset that
             # bounces to "/" is not a login problem.
             if url.rstrip("/") in (START.rstrip("/"), SITE.rstrip("/")) and (
@@ -773,6 +821,33 @@ def fetch_archive_images(folder: Path, timeout: float = 30) -> int:
     return 0 if not failed else 1
 
 
+def write_plan(out: Path, by_url: dict):
+    """A plain-language list of what was downloaded, for the user to read."""
+    def pick(patterns):
+        return sorted({u for u in by_url if any(p in u for p in patterns)} - {""})
+    api = pick(["/api/"]) + sorted(u for u in by_url if "json" in by_url[u].get("content_type", ""))
+    js = [u for u in by_url if urllib.parse.urlparse(u).path.lower().endswith((".js", ".mjs"))]
+    css = [u for u in by_url if urllib.parse.urlparse(u).path.lower().endswith(".css")]
+    media = [u for u in by_url if urllib.parse.urlparse(u).path.lower().endswith(
+        (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".cur",
+         ".woff", ".woff2", ".ttf", ".otf"))]
+    pages = [u for u in by_url if by_url[u].get("local_file", "").endswith((".html", ".htm"))]
+    rows = "".join(f"<tr><td>{k}</td><td>{len(v)}</td></tr>" for k, v in
+                   (("Pages (what you see)", pages), ("Your data / API answers", sorted(set(api))),
+                    ("JavaScript (makes the pages work)", js), ("CSS (makes them look right)", css),
+                    ("Images / fonts / icons", media)))
+    doc = f"""<!doctype html><meta charset="utf-8"><title>What was downloaded</title>
+<style>body{{font:16px system-ui;margin:32px;max-width:900px}}td{{padding:6px 14px;border-bottom:1px solid #e5e7eb}}
+b{{font-size:1.1em}}</style>
+<h1>What fetch.py downloaded</h1><p>Everything in this list is already on your disk, in <code>{out}</code>.</p>
+<table>{rows}<tr><td><b>Total</b></td><td><b>{len(by_url)}</b></td></tr></table>
+<p><b>{"✓ It includes your account data (the 'Your data' row is not 0)." if len(set(api)) else
+     "⚠ NO account data was downloaded. You were not signed in. Run fetch.py again and log in."}</b></p>
+<p>Check the copy: <code>python tools/check.py</code> &nbsp;·&nbsp; Open it: <code>python tools/check.py --serve</code></p>"""
+    (out / "what-was-downloaded.html").write_text(doc, encoding="utf-8")
+    return len(set(api))
+
+
 def finish(out: Path, by_url: dict, saved: int, failed: int):
     save_manifest(out, by_url)
     report(out, by_url)
@@ -784,8 +859,15 @@ def finish(out: Path, by_url: dict, saved: int, failed: int):
                     if e.get("local_file") and (out / e["local_file"]).exists())
     print(f"\nDone. This run added {saved} file(s)" + (f", {failed} skipped/failed" if failed else "")
           + f". Saved on disk: {total_now} files ({pages} pages, {data} data/API, {js} JS/CSS).")
-    print(f"Summary page: {out}/index.html")
-    print("Next:  python tools/check.py --serve      (verify + open offline)")
+    n_data = write_plan(out, by_url)
+    if n_data == 0 and len(by_url) > 5:
+        print("\n⚠ NO account data (API answers) was saved -- you were probably not signed in.")
+        print("  Sign in, then run again:   python tools/fetch.py")
+    else:
+        print(f"\n✓ Your account data is in there: {n_data} API answer(s).")
+    print(f"What was downloaded: {out}/what-was-downloaded.html")
+    print(f"Summary page:       {out}/index.html")
+    print("Next:  python tools/check.py --serve      (verify + open it)")
 
 
 def report(out: Path, by_url: dict):
@@ -826,6 +908,8 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default=START, help=f"first page (default {START})")
     ap.add_argument("--page", action="append", default=[], dest="extra_pages",
                     help="extra page to fetch (repeatable), e.g. --page /orders")
+    ap.add_argument("--only-start", action="store_true",
+                    help="only the dashboard + what it loads (do not visit the other known pages)")
     ap.add_argument("--all-pages", action="store_true",
                     help="fetch every known dashboard page (default: the main ones)")
     ap.add_argument("--manual", action="store_true", help="you click the pages yourself")
@@ -903,8 +987,11 @@ def main(argv=None) -> int:
 
     hosts = {"streak.tech", "streak.zerodha.com"} | {h.strip().lower() for h in args.extra_host if h.strip()}
     args.pages = [args.start] + [normalise(u, SITE) for u in args.extra_pages]
-    if args.all_pages:
-        args.pages += [SITE + r for r in ROUTES]
+    if not args.only_start:
+        # add the known app pages on the SAME site you asked for (so a test/other
+        # host is never mixed with streak.tech)
+        base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(args.start)) if args.start else SITE
+        args.pages += [base + r for r in ROUTES]
     args.pages = [p for p in dict.fromkeys(args.pages) if p]
 
     if args.static:

@@ -61,7 +61,7 @@ Useful extras:
 | Command | When |
 |---|---|
 | `python tools\fetch.py --manual` | You want to click the pages yourself instead of automatic |
-| `python tools\fetch.py --all-pages` | Also try every known dashboard page (orders, positions, alert… ) |
+| `python tools\fetch.py --only-start` | Only the dashboard + what it loads (small, quick) |
 | `python tools\fetch.py --page /orders --page /positions` | Specific pages only |
 | `python tools\fetch.py --check-login` | Just tell me if the login still works |
 | `python tools\fetch.py --report` | Just tell me what is already downloaded |
@@ -106,7 +106,7 @@ browsers block that on `file://`. Always use `check.py --serve`.
 
 | Saved | Why it matters |
 |---|---|
-| Your dashboard pages | what you see after login |
+| Your dashboard **and every known page** (orders, positions, holdings, strategies, scanners, alerts) | what you see after login |
 | JavaScript + CSS | without these pages are blank/unstyled |
 | **Your data as JSON/API** | strategies, conditions, scanners, orders, holdings |
 | Fonts / images / icons | so it looks normal |

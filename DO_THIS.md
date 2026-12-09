@@ -6,7 +6,21 @@
 
 - Login good? → it fetches straight away.
 - No login / expired? → a window opens, **you** sign in with Kite, it saves your login, then fetches.
+- **If it says `you are NOT signed in`** it stops and opens the login window. Sign in fully
+  (Kite password + PIN/OTP) and run it again — do not skip this.
+- It fetches the dashboard **and every known page** (orders, positions, holdings,
+  strategies, scanners, alerts…), plus all the JavaScript/CSS/images they need.
 - It updates what is already there. Run it as often as you like.
+
+At the end it prints:
+
+```
+✓ Your account data is in there: N API answer(s).
+What was downloaded: mirror-after-login/what-was-downloaded.html
+```
+
+**`N` must not be 0.** If it says `⚠ NO account data`, you were not signed in — run it again and log in.
+Open `what-was-downloaded.html` to see the exact list (pages / your data / JS / CSS / images).
 
 ## Click 2 — `2 Check offline + open site` ▶
 
