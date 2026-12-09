@@ -317,6 +317,13 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
                 for cand in ((site / rel), (site / rel / "index.html")):
                     if cand.is_file():
                         return self.send_file(cand)
+            # saved pages use root-absolute links ("/app.css"): look in EVERY site
+            # folder, so a page opened from any depth still loads its css/images
+            for hd in hosts:           # wrong root used to give 404s for these
+                base = directory / hd
+                for cand in ((base / rel), (base / rel / "index.html")):
+                    if cand.is_file():
+                        return self.send_file(cand)
             for ed in extra_dirs:      # shared CSS/JS/images from the other folder
                 for cand in ((ed / rel), (ed / rel / "index.html")):
                     if cand.is_file():

@@ -167,8 +167,30 @@ def strip_trackers(text: str) -> str:
     return text
 
 
-def rewrite(text: str, base_url: str, out: Path, hosts: set[str]) -> str:
-    """Point internal links at the local files so the copy works offline."""
+def static_snapshot(html: str) -> str:
+    """Turn a live app page into a picture of itself: keep everything that makes
+    it LOOK right (markup, CSS, images), drop the app's JavaScript.
+
+    Why: opened from disk, the app's scripts boot, ask core.streak.tech who you
+    are, get no answer and blank the page -- that is the 'Invalid Login' screen.
+    Without the scripts the page simply stays as you saw it."""
+    s = html or ""
+    # the app itself (Next.js bundles, page chunks, inline boot code)
+    s = re.sub(r"<script\b[^>]*>.*?</script>", "", s, flags=re.I | re.S)
+    s = re.sub(r"<script\b[^>]*/?>", "", s, flags=re.I)
+    # preloads would still fetch JS/CSS and warn in the console
+    s = re.sub(r"""<link\b[^>]*\brel\s*=\s*['"]?(?:preload|prefetch|modulepreload)['"]?[^>]*>""",
+               "", s, flags=re.I)
+    # keep only what a static picture needs
+    return s
+
+
+def rewrite(text: str, base_url: str, out: Path, hosts: set[str],
+            relative: bool = False) -> str:
+    """Point internal links at the local files so the copy works offline.
+
+    relative=True gives paths relative to the page (css/images that are missing
+    then fall back to a sane place instead of 404 at the server root)."""
     text = strip_trackers(text)
     text = re.sub(r"<base\b[^>]*>", "", text, flags=re.I)
     page = local_path(base_url, out)
@@ -185,11 +207,22 @@ def rewrite(text: str, base_url: str, out: Path, hosts: set[str]) -> str:
         if not allowed(full, hosts):
             return raw if not raw.startswith("//") else "https:" + raw
         frag = urllib.parse.urlparse(urllib.parse.urljoin(base_url, raw)).fragment
+        if not relative:
+            try:
+                rel = os.path.relpath(local_path(full, out), page.parent)
+            except ValueError:
+                return raw
+            return rel + (f"#{frag}" if frag else "")
+        # the page is served at <local root>/<path>/index.html, so strip the page's
+        # own folder from the target when it lives inside it ("_next/a.css")
         try:
-            rel = os.path.relpath(local_path(full, out), page.parent)
-        except ValueError:
-            return raw
-        return rel + (f"#{frag}" if frag else "")
+            target = os.path.relpath(local_path(full, out), out)
+            here = os.path.dirname(os.path.relpath(page, out))
+            if here and target.startswith(here.rstrip("/") + "/"):
+                target = target[len(here.rstrip("/")) + 1:]
+        except Exception:
+            target = raw
+        return "/" + target.lstrip("/") + (f"#{frag}" if frag else "")
 
     text = re.sub(r"""((?:srcset)\s*=\s*)(["'])(.*?)\2""",
                   lambda m: f"{m.group(1)}{m.group(2)}{', '.join(to_rel(c.strip().split()[0]) + (' ' + c.strip().split(None, 1)[1] if len(c.strip().split(None, 1)) > 1 else '') for c in m.group(3).split(',') if c.strip())}{m.group(2)}",
@@ -374,13 +407,47 @@ def auth_header(path: Path) -> dict:
 
 
 def repair(out: Path, hosts: set[str]) -> int:
-    """Re-apply link rewriting to everything already saved (fixes pages saved by
-    older versions that kept absolute / favouring the live site), and make sure
-    opening the folder shows something instead of a 404."""
+    """Fix an existing folder, no downloading:
+
+    * every saved PAGE becomes a static snapshot (app JavaScript removed) so it
+      opens offline instead of showing 'Invalid Login'
+    * links are re-written to the local files
+    * an index.html is added if the folder has none
+    """
     out = Path(out)
     by_url = load_manifest(out)
+    # a folder made by an older version may have no manifest: work from the files
+    if not by_url and out.is_dir():
+        print(f"[repair] no manifest in {out} -- fixing the pages on disk anyway")
+        fixed = skipped = 0
+        for fp in sorted(out.rglob("*.htm*")):
+            try:
+                old = fp.read_text(encoding="utf-8", errors="ignore")
+                snap = static_snapshot(old)
+                was_live = snap != old
+                if "/" + "www." in old or "/_next/" in old or "https://" in old:
+                    host_guess = next((d.name for d in out.iterdir() if d.is_dir()), "")
+                    url_guess = f"https://{host_guess}/" if host_guess else "https://www.streak.tech/"
+                    snap = rewrite(snap, url_guess, out, hosts)
+                if snap != old:
+                    fp.write_bytes(snap.encode("utf-8"))
+                    fixed += 1
+                else:
+                    skipped += 1
+            except Exception:
+                skipped += 1
+        if out.is_dir() and not (out / "index.html").is_file():
+            ds = [d for d in out.iterdir() if d.is_dir()]
+            links = "".join(f"<li><a href='{d.name}/'>{d.name}</a></li>" for d in ds)
+            (out / "index.html").write_text(
+                f"<!doctype html><meta charset='utf-8'><title>Offline copy</title>"
+                f"<h1>Offline copy</h1><ul>{links}</ul>", encoding="utf-8")
+        print(f"[repair] made {fixed} page(s) open offline "
+              f"({skipped} needed nothing) in {out}/")
+        print(f"[repair] now:  python tools/check.py {out}")
+        return 0
     if not by_url:
-        print(f"[repair] nothing recorded in {out}")
+        print(f"[repair] nothing found in {out}")
         return 1
     fixed = 0
     for url, e in by_url.items():
@@ -388,11 +455,13 @@ def repair(out: Path, hosts: set[str]) -> int:
         if not fp.is_file():
             continue
         ctype = e.get("content_type", "")
-        if not ("html" in ctype or fp.suffix.lower() in (".html", ".htm", ".css")):
+        is_html = "html" in ctype or fp.suffix.lower() in (".html", ".htm")
+        if not (is_html or fp.suffix.lower() == ".css"):
             continue
         try:
             old = fp.read_text(encoding="utf-8", errors="ignore")
-            new = rewrite(old, url, out, hosts)
+            new = static_snapshot(old) if is_html else old
+            new = rewrite(new, url, out, hosts)
             if new != old:
                 fp.write_bytes(new.encode("utf-8"))
                 by_url[url]["bytes"] = len(new.encode("utf-8"))
@@ -407,9 +476,9 @@ def repair(out: Path, hosts: set[str]) -> int:
         (out / "index.html").write_text(
             f"<!doctype html><meta charset='utf-8'><title>Offline copy</title>"
             f"<h1>Offline copy</h1><ul>{links}</ul>", encoding="utf-8")
-    print(f"[repair] re-linked {fixed} saved file(s) in {out}/")
-    print(f"[repair] pages are under {out}/www.streak.tech/  "
-          f"(open {out}/index.html or use check.py --serve)")
+    print(f"[repair] fixed {fixed} saved file(s) in {out}/  "
+          f"(pages now open offline, no app scripts)")
+    print(f"[repair] view it:  python tools/check.py {out}")
     return 0
 
 
@@ -531,22 +600,41 @@ def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
           hosts: set[str], rewrite_links: bool = True, guard: bool = True) -> bool:
     if not body or not allowed(url, hosts):
         return False
+    if is_data(url, ctype):
+        bare = body.strip().strip(b"\xef\xbb\xbf")
+        if bare in (b"", b'""', b"''", b"null", b"{}", b"[]", b"null\n"):
+            return False            # an empty answer: nothing to show, saves a spinner
     if guard and is_page(url, ctype) and is_login_wall(url, body, ctype):
         print(f"    [login] {url} is the LOGIN page, not your data -- not saved.")
         raise PermissionError("login wall")
-    return _store_file(out, url, body, ctype, by_url, rewrite_links)
+    # a saved PAGE is always a static snapshot: it must open offline, not boot
+    return _store_file(out, url, body, ctype, by_url, rewrite_links,
+                       snapshot=is_page(url, ctype))
 
 
 def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
-                rewrite_links: bool = True) -> bool:
+                rewrite_links: bool = True, snapshot: bool = False) -> bool:
     dest = local_path(url, out, ctype)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
         data = body
+        is_html = "html" in ctype or ext in (".html", ".htm")
+        if snapshot and is_html:
+            try:
+                body = static_snapshot(body.decode("utf-8", "ignore")).encode("utf-8")
+            except Exception:
+                pass
         if rewrite_links and ("html" in ctype or ext in (".html", ".htm", ".css")):
             try:
-                data = rewrite(body.decode("utf-8", "ignore"), url, out, hosts).encode("utf-8")
+                text = body.decode("utf-8", "ignore")
+                text = rewrite(text, url, out, hosts, relative=is_html)
+                if is_html:
+                    # the copy is served from the local server ONLY: a leftover
+                    # https://www.streak.tech/... would go online and break
+                    for h in hosts:
+                        text = re.sub(r"https?://" + re.escape(h), "", text, flags=re.I)
+                data = text.encode("utf-8")
             except Exception:
                 data = body
         dest.write_bytes(data)
@@ -904,6 +992,15 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 print(f"[manual] {cur} -> looks like a login page, not saved", flush=True)
                 visited.add(cur)
                 return
+            # any stylesheet the page needs: queue it (they are small and matter
+            # for how the page looks offline)
+            for css in re.findall(r"""<link\b[^>]*rel\s*=\s*['"]?stylesheet['"]?[^>]*>""",
+                                  html, flags=re.I):
+                m = re.search(r"""href\s*=\s*['"]([^'"]+)['"]""", css, flags=re.I)
+                if m:
+                    full = normalise(m.group(1), cur)
+                    if full and allowed(full, hosts) and full not in by_url:
+                        note(full, "text/css")
             if store(out, cur, html.encode("utf-8"), "text/html", by_url,
                      hosts, args.rewrite):
                 visited.add(cur)
@@ -1298,7 +1395,7 @@ b{{font-size:1.1em}}</style>
 <table>{rows}<tr><td><b>Total</b></td><td><b>{len(by_url)}</b></td></tr></table>
 <p><b>{"✓ It includes your account data (the 'Your data' row is not 0)." if len(set(api)) else
      "⚠ NO account data was downloaded. You were not signed in. Run fetch.py again and log in."}</b></p>
-<p>Check the copy: <code>python tools/check.py</code> &nbsp;·&nbsp; Open it: <code>python tools/check.py --serve</code></p>"""
+<p>Open it: <code>python tools/check.py</code></p>"""
     (out / "what-was-downloaded.html").write_text(doc, encoding="utf-8")
     return len(set(api))
 
@@ -1377,8 +1474,9 @@ def main(argv=None) -> int:
                     help="(default) you open the pages, it records them")
     ap.add_argument("--static", action="store_true", help="no browser: cookies+token only")
     ap.add_argument("--headless", action="store_true", help="auto mode without a visible window")
-    ap.add_argument("--repair", action="store_true",
-                    help="fix the folder you already have (re-links saves pages, no download)")
+    ap.add_argument("--repair", nargs="?", const="", default=None, metavar="FOLDER",
+                    help="fix the folder you already have (no download): pages become "
+                         "openable snapshots. Optional folder, default your download folder")
     ap.add_argument("--check-login", action="store_true", help="only report the saved login")
     ap.add_argument("--report", action="store_true", help="only report what is already saved")
     ap.add_argument("--cookies", help="cookies.txt alternative to token.json")
@@ -1416,9 +1514,12 @@ def main(argv=None) -> int:
         return 0
 
     # --- fix what is already on disk (no downloading at all)
-    if args.repair:
+    if args.repair is not None:
         hosts = {"streak.tech", "streak.zerodha.com"} | {h.strip().lower() for h in args.extra_host if h.strip()}
-        return repair(Path(args.out), hosts)
+        target = Path(args.repair) if args.repair else Path(args.out)
+        if not target.is_absolute() and args.repair:
+            target = ROOT / target
+        return repair(target, hosts)
 
     # --- report only
     if args.report:
@@ -1442,7 +1543,7 @@ def main(argv=None) -> int:
         print("[check-login] usable saved login:", "YES" if info["usable"] else "NO")
         return 0 if info["usable"] else 2
 
-    manual_mode = not (args.static or args.auto or args.repair or args.report)
+    manual_mode = not (args.static or args.auto or args.repair is not None or args.report)
     if manual_mode and not info["usable"] and not args.no_login and not (
             args.cookies or args.cookie_string):
         # the manual window handles login itself -- never open a second window

@@ -102,3 +102,19 @@ simpler to just use `python tools\check.py` and click around the real site.
 Your pages are saved from the browser window that `fetch.py` opens — **including
 when you log in in that window**. Logging in never closes it any more, so keep
 clicking in the same window; every page shows `PAGE SAVED` as you go.
+
+### "Invalid Login" (or a blank page) when opening a saved page
+
+That came from saved pages still running Streak's JavaScript: offline it asks
+`core.streak.tech` who you are, gets nothing, and blanks the page.
+
+**Pages are now saved as static snapshots** — what you saw, with the app's
+scripts removed. A saved page can no longer ask for a login, so it cannot blank.
+
+Already have a folder from before? Fix it in place, no downloading:
+
+```
+python tools\fetch.py --repair
+```
+
+Then `python tools\check.py`. It prints how many pages it fixed.
