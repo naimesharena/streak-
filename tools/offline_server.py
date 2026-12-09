@@ -37,14 +37,95 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("text/css", ".css")
 
 
+def host_folders(out: Path) -> list[str]:
+    """Top-level folders in the mirror that look like saved hosts, e.g.
+    www.streak.tech / help.streak.tech / beta.streak.tech."""
+    out = Path(out)
+    if not out.is_dir():
+        return []
+    found = []
+    for d in sorted(out.iterdir()):
+        if not d.is_dir() or d.name.startswith((".", "__")):
+            continue
+        if any(d.rglob("*.html")) or any(d.rglob("*.htm")):
+            found.append(d.name)
+    return found
+
+
+def mirror_stats(root: Path) -> dict:
+    """What is actually inside a mirror -- used to explain 404s instead of
+    leaving the user guessing."""
+    root = Path(root)
+    stats = {"hosts": host_folders(root), "pages": 0, "assets": 0,
+             "errors": 0, "entries": 0, "root_files": []}
+    if not root.is_dir():
+        return stats
+    for fp in root.rglob("*"):
+        if not fp.is_file():
+            continue
+        name = fp.name.split("__", 1)[0]
+        if Path(name).suffix.lower() in (".html", ".htm"):
+            stats["pages"] += 1
+        elif Path(name).suffix and Path(name).suffix.lower() not in ("", ".txt"):
+            stats["assets"] += 1
+    mp = root / "manifest.json"
+    if mp.exists():
+        import json
+        try:
+            data = json.loads(mp.read_text(encoding="utf-8"))
+            items = data.get("pages") if isinstance(data, dict) else data
+            items = items or []
+            stats["entries"] = len(items)
+            stats["errors"] = sum(1 for e in items
+                                  if (e.get("status") not in (200, None)) or e.get("error"))
+        except Exception:
+            pass
+    stats["root_files"] = [f.name for f in sorted(root.iterdir()) if f.is_file()][:8]
+    return stats
+
+
+def print_diagnosis(out: Path, host: str | None, directory: Path | None) -> None:
+    """Print what is in the mirror so a 404 is never a mystery."""
+    st = mirror_stats(out)
+    print(f"[offline] mirror folder: {Path(out).resolve()}")
+    if not Path(out).is_dir():
+        print(f"[offline] ERROR: that folder does not exist. Did the download run in this "
+              f"folder? Use --out with the folder name you downloaded into.")
+        return
+    if st["hosts"]:
+        print(f"[offline] host folders found: {', '.join(st['hosts'])}")
+    else:
+        print("[offline] no host folders (www.streak.tech/...) found in this mirror.")
+    print(f"[offline] {st['pages']} HTML page(s), {st['assets']} asset file(s)"
+          + (f", manifest: {st['entries']} URL(s), {st['errors']} with errors"
+             if st["entries"] else ", no manifest.json"))
+    if directory is not None:
+        print(f"[offline] serving: {directory}")
+    if st["pages"] == 0:
+        print("[offline] THIS MIRROR IS EMPTY -- nothing was downloaded. Run "
+              "config 2 (Download Streak Website) first, e.g.:")
+        print("   python tools/download_streak.py https://www.streak.tech/ "
+              "--out mirror --rewrite")
+        if st["errors"]:
+            print(f"[offline] the manifest shows {st['errors']} failed URL(s) from the last run.")
+    elif directory is not None and not Path(directory).exists():
+        print(f"[offline] WARNING: {directory} does not exist, so every page 404s. "
+              f"Use --host with one of: {', '.join(st['hosts']) or '(none)'}")
+
+
 def make_handler(directory: Path, fallback_index: Path | None = None,
-                 search_dirs: list[Path] | None = None):
+                 search_dirs: list[Path] | None = None,
+                 host_relative: bool = False):
+    """host_relative=True when the served folder is inside the mirror
+    (mirror/www.streak.tech); False when serving the mirror root itself
+    (no --host) -- then host folders get an automatic redirect."""
     directory = Path(directory).resolve()
     fallback = fallback_index.resolve() if fallback_index else directory / "index.html"
     # Additional mirror folders searched (in order) when a file is missing
     # from the primary one, e.g. mirror-after-login -> mirror.
     extra_dirs = [d.resolve() for d in (search_dirs or []) if d and Path(d).exists()]
     extra_fallbacks = [d / "index.html" for d in extra_dirs if (d / "index.html").is_file()]
+    root_dir = directory.parent if extra_dirs else directory
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -55,6 +136,21 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
             path = urllib.parse.unquote(parsed.path)
             query = parsed.query
             rel = path.lstrip("/")
+            # 1) Wrong --host? If this path exists under a host folder, go there.
+            if rel and not path.startswith("/__") and not host_relative:
+                head = rel.split("/", 1)[0]
+                if not (directory / head).exists():
+                    for cand in host_folders(root_dir):
+                        base = root_dir / cand
+                        if (base / rel).exists() or (base / rel / "index.html").exists() \
+                                or any((base / rel).parent.glob(f"{Path(rel).name}__*")):
+                            self.send_response(302)
+                            self.send_header("Location", f"/{cand}/{rel}" + (f"?{query}" if query else ""))
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            print(f"[offline] fixed URL: /{rel} -> /{cand}/{rel} "
+                                  f"(use --host {cand} to avoid this)")
+                            return
             fs = (directory / rel).resolve()
             # Query-string variants are saved as "<name>__<query>", e.g.
             # /strategy?defaultType=equity -> strategy/index.html__defaultType_equity
@@ -82,7 +178,7 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
                 idx = fs / "index.html"
                 if idx.exists():
                     return self._serve_path(idx)
-                return super().do_GET()  # directory listing
+                return self._serve_listing(fs)
             if not fs.is_file() and extra_dirs:
                 # page you recorded lives in the other mirror, or shared asset
                 for d in extra_dirs:
@@ -116,7 +212,39 @@ def make_handler(directory: Path, fallback_index: Path | None = None,
                     self.send_header("X-Offline-Fallback", "spa-index")
                     return self._serve_file(target)
             # never send_error after headers went out: one clean 404 with body
-            self.send_error(404, "Not in offline mirror (download it first)")
+            self.send_error(404, f"Not in offline mirror: {path} -- this page was not "
+                                 f"downloaded. Open / for the folder listing.")
+
+        def _serve_listing(self, folder: Path):
+            """Readable folder listing (instead of a 404) -- shows what the
+            download actually contains, so you can click through it."""
+            try:
+                names = sorted(folder.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
+            except Exception:
+                return self.send_error(404, "Not in offline mirror")
+            rows = []
+            base = str(folder.relative_to(directory)).replace(os_sep(), "/") if folder != directory else ""
+            if base:
+                rows.append('<li><a href="../">../</a> (parent folder)</li>')
+            for f in names:
+                label = f.name + ("/" if f.is_dir() else "")
+                href = (base + "/" + f.name).lstrip("/") if base else f.name
+                if f.is_dir():
+                    href += "/"
+                rows.append(f'<li><a href="/{urllib.parse.quote(href)}">{label}</a></li>')
+            body = ("<!doctype html><meta charset='utf-8'><title>Offline mirror</title>"
+                    "<style>body{font:15px system-ui;margin:32px;max-width:900px}"
+                    "li{margin:4px 0}code{background:#f2f4f7;padding:1px 5px;border-radius:4px}</style>"
+                    f"<h2>Offline mirror folder</h2><p><code>{base or '/'}</code></p>"
+                    "<p>No <code>index.html</code> here. Click a file below:</p><ul>"
+                    + "".join(rows) + "</ul>")
+            data = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
 
         def _serve_path(self, fp: Path):
             """Serve a file directly (no 301 to add-trailing-slash redirects)."""
@@ -163,6 +291,33 @@ def os_sep():
     return os.sep
 
 
+def resolve_folder(out: Path, host: str | None) -> tuple[Path, str | None]:
+    """Find the folder to serve. Accepts --host as www.streak.tech, streak.tech,
+    or a missing --host (picks the only/best host folder). This is what turned
+    a working mirror into '404 Not in offline mirror' before."""
+    out = Path(out)
+    hosts = host_folders(out)
+    if host:
+        for cand in (host, f"www.{host}" if not host.startswith("www.") else host):
+            if (out / cand).is_dir():
+                return out / cand, cand
+        # case-insensitive / partial match
+        for h in hosts:
+            if h.lower() == host.lower() or host.lower() in h.lower():
+                return out / h, h
+        return out / host, host  # let print_diagnosis explain
+    # no --host: serve the host folder directly when there is exactly one,
+    # otherwise serve the mirror root (all hosts under /<host>/)
+    streak = [h for h in hosts if "streak" in h] or hosts
+    if len(streak) == 1:
+        print(f"[offline] no --host given; serving host folder '{streak[0]}' at /")
+        return out / streak[0], streak[0]
+    if streak:
+        print(f"[offline] no --host given; serving all hosts: "
+              + ", ".join(f"/{h}/" for h in streak))
+    return out, None
+
+
 def build_server(out: Path, host: str | None, bind: str, port: int,
                  also: list[str] | None = None) -> ThreadingHTTPServer:
     out = Path(out)
@@ -170,13 +325,20 @@ def build_server(out: Path, host: str | None, bind: str, port: int,
     search = []
     for extra in (also or []):
         search.append(Path(extra) / host if host else Path(extra))
+    directory, host = resolve_folder(out, host)
     if host:
-        directory = out / host
+        search = [Path(extra) / host for extra in (also or [])]
         if not directory.exists():
-            raise SystemExit(f"Host folder not found: {directory} (download it first)")
-        handler = make_handler(directory, directory / "index.html", search)
+            # Not fatal: print what IS in the mirror and serve the root so the
+            # user sees a listing instead of a dead 404.
+            print_diagnosis(out, host, directory)
+            if not out.is_dir():
+                raise SystemExit(1)
+            return ThreadingHTTPServer((bind, port),
+                                       make_handler(out, None, [], False))
+        handler = make_handler(directory, directory / "index.html", search, True)
     else:
-        handler = make_handler(out, None, search)
+        handler = make_handler(out, None, search, False)
     return ThreadingHTTPServer((bind, port), handler)
 
 
@@ -189,9 +351,16 @@ def main(argv=None) -> int:
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args(argv)
-    server = build_server(Path(args.out), args.host, args.bind, args.port, args.also)
-    print(f"Offline mirror at http://localhost:{args.port}/  (Ctrl+C to stop)"
-          + (f" -- host {args.host} at root" if args.host else ""))
+    print_diagnosis(Path(args.out), args.host, None)
+    try:
+        server = build_server(Path(args.out), args.host, args.bind, args.port, args.also)
+    except SystemExit:
+        raise
+    except OSError as e:
+        print(f"[offline] could not start on port {args.port}: {e}\n"
+              f"   port busy? use --port 8080")
+        return 1
+    print(f"[offline] open http://localhost:{args.port}/  (Ctrl+C to stop)")
     for extra in args.also:
         print(f"  also serving missing files from: {extra}")
     try:

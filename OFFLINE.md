@@ -78,6 +78,17 @@ python tools/offline_server.py --out mirror --also mirror-after-login --host www
 #    open http://localhost:8000/strategy?defaultType=equity  <- ? links too
 ```
 
+**404 “Not in offline mirror”?** That is a folder/`--host` mismatch, not a
+missing download. Diagnose it in one command:
+
+```bash
+python tools/inspect_mirror.py        # prints host folders + the exact command to run
+python tools/offline_server.py --out mirror      # no --host needed now (auto-detected)
+```
+
+`--host` accepts `www.streak.tech` or `streak.tech`; if it is wrong the
+server lists what it did find instead of showing a dead 404.
+
 If the check prints problems, run the download again (resume fixes saved
 files; nothing is downloaded twice):
 

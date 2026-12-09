@@ -790,3 +790,83 @@ class TestOfflineServerServes(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+class TestMirrorFolderResolution(unittest.TestCase):
+    """Regression (user report): an already-downloaded mirror gave
+    '404 Not in offline mirror' because --host did not match the folder the
+    old downloader created. The server must find the right folder, or explain
+    exactly what is wrong -- never dead-end on a bare 404."""
+
+    def _make(self, tmp: Path) -> Path:
+        m = tmp / "mirror" / "www.streak.tech"
+        (m / "dashboard").mkdir(parents=True)
+        (m / "index.html").write_text("<html><body>home</body></html>", encoding="utf-8")
+        (m / "dashboard" / "index.html").write_text("<html><body>dash</body></html>", encoding="utf-8")
+        (tmp / "mirror" / "manifest.json").write_text(
+            '{"pages":[{"url":"https://www.streak.tech/","status":200,'
+            '"local_file":"www.streak.tech/index.html","error":""}]}', encoding="utf-8")
+        return tmp / "mirror"
+
+    def test_resolve_folder_variants(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server as osv
+        with tempfile.TemporaryDirectory() as tmp:
+            mirror = self._make(Path(tmp))
+            for host in (None, "www.streak.tech", "streak.tech", "STREAK.TECH"):
+                folder, got = osv.resolve_folder(mirror, host)
+                self.assertEqual(folder, mirror / "www.streak.tech", f"host={host!r}")
+                self.assertEqual(got, "www.streak.tech")
+            st = osv.mirror_stats(mirror)
+            self.assertEqual(st["hosts"], ["www.streak.tech"])
+            self.assertEqual(st["pages"], 2)
+            self.assertEqual(st["entries"], 1)
+
+    def test_server_serves_without_host_flag(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server as osv
+        import threading as _threading
+        import urllib.request
+        with tempfile.TemporaryDirectory() as tmp:
+            mirror = self._make(Path(tmp))
+            server = osv.build_server(mirror, None, "127.0.0.1", 0, None)
+            port = server.server_address[1]
+            _threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    self.assertIn(b"home", r.read())
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/dashboard/", timeout=5) as r:
+                    self.assertIn(b"dash", r.read())
+            finally:
+                server.shutdown(); server.server_close()
+
+    def test_wrong_host_still_browsable(self):
+        """Wrong --host must not be a dead end: the root shows a folder
+        listing and known paths redirect into the real host folder."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import offline_server as osv
+        import threading as _threading
+        import urllib.error
+        import urllib.request
+        with tempfile.TemporaryDirectory() as tmp:
+            mirror = self._make(Path(tmp))
+            server = osv.build_server(mirror, "example.com", "127.0.0.1", 0, None)
+            port = server.server_address[1]
+            _threading.Thread(target=server.serve_forever, daemon=True).start()
+
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *a, **k):
+                    return None
+
+            opener = urllib.request.build_opener(NoRedirect)
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    body = r.read().decode()
+                self.assertIn("Offline mirror folder", body)
+                self.assertIn("www.streak.tech", body)   # the real folder is listed
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    opener.open(f"http://127.0.0.1:{port}/dashboard/", timeout=5)
+                self.assertEqual(ctx.exception.code, 302)
+                self.assertEqual(ctx.exception.headers["Location"], "/www.streak.tech/dashboard/")
+            finally:
+                server.shutdown(); server.server_close()

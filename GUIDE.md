@@ -44,6 +44,7 @@ Everything else in this guide explains each step, options, and fixes.
 | **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
 | **2b** | `2b Download After-Login Data (Manual Click)` | `tools/download_after_login.py --manual` | **After-login data, MANUAL click + continual recording**: YOU click/open any links you want in the browser; the tool records ONLY those pages + API/JSON to `mirror-after-login/`. It does **not** auto-click or fetch random links. Press **Enter** in PyCharm console (or close browser) to stop. |
 | **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | **Offline working check** — proves every link resolves offline |
+| — | `inspect_mirror.py` (terminal) | `tools/inspect_mirror.py` | If the offline site 404s or looks empty: tells you what your download actually contains and the exact command to run |
 | **3b** | `3b Fetch Help Images (before shutdown)` | `tools/fetch_archive_images.py` | Saves the help-centre screenshots/GIFs, then rebuilds `archive/` so it needs no internet. Run once, any time before **10 Dec 2026, 4:00 PM** (optional but recommended) |
 | **4th** | `4 Run Offline Website` | `tools/offline_server.py` | Opens the offline site at http://localhost:8000/ (serves `mirror` **+ `mirror-after-login`** together) |
 
@@ -396,6 +397,29 @@ CSS `url()` in every saved page (including pages saved with a query like
 JavaScript files, and every file listed in `manifest.json`. External
 sites (YouTube, App Store…) are ignored — they never worked offline.
 
+### 7.1b “My offline site 404s / looks empty” (already-downloaded mirror)
+Run this first — it changes nothing and prints the truth about your download:
+
+```bash
+python tools/inspect_mirror.py
+```
+
+It shows: host folders found (e.g. `www.streak.tech`), how many HTML
+pages/assets exist, what `manifest.json` says, and the exact
+`offline_server.py` command for **your** folder. Then:
+
+| What you see | Meaning / fix |
+|---|---|
+| `ZERO HTML pages` | Nothing was downloaded there — run config 2 (`--out mirror`) |
+| host folders found, page count > 0 | Just start the server with the printed `--host`; then open http://localhost:8000/ |
+| a file list in the browser | You are one level above the host folder — use `--host www.streak.tech` |
+| `some pages still link to the live site` | Re-run config 2 with `--rewrite` (resume rewrites files in place) |
+
+`offline_server.py` also self-diagnoses now: it prints the mirror folder,
+the host folders it found and how many pages/assets the download has, and
+if `--host` is missing or wrong it serves the correct folder anyway (or
+shows a clickable folder list) instead of the bare 404.
+
 ### 7.2 Run the website offline
 ```bash
 python tools/offline_server.py --out mirror --also mirror-after-login --host www.streak.tech
@@ -466,6 +490,8 @@ After 10 Dec 2026, 4 PM this data is permanently deleted by Streak.
 | A page/menu is missing | Increase depth: `--max-depth 10`; add `--render`; start from that page with `--seed <url>`; check `manifest.json` → `discovered_from` |
 | `--render` says Playwright not available | `pip install playwright && playwright install chromium` (optional — static mode still works) |
 | Offline JS/menus don’t run | Serve via `offline_server.py` (not `file://`); ensure you used `--rewrite`; run `check_offline.py` |
+| `404 Not in offline mirror (download it first)` when the site is downloaded | **Not a missing download — a wrong folder/`--host`.** The server now auto-detects the host folder; if it still 404s run `python tools/inspect_mirror.py` — it prints the host folders found and the exact `--host` to use. `--host` must match `mirror/<host>/` (e.g. `--host www.streak.tech`; `--host streak.tech` also works now) |
+| Browser shows a file list instead of the site | That folder has no `index.html` (Page 1 was never downloaded, or `--host` points at `mirror/` instead of `mirror/www.streak.tech/`). Click into the host folder, or re-run config 2 |
 | `ONLINE link not rewritten` in checker | Re-run Step 4 command with `--rewrite` (resume rewrites in place) |
 | Port 8000 already in use | `python3 tools/offline_server.py --out mirror --host www.streak.tech --port 8080` |
 | Cookies expired mid-download | Re-login, re-export, re-run same command (resume continues) |
