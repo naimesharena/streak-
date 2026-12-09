@@ -144,3 +144,27 @@ Already have an old folder? One command makes it double-clickable:
 ```
 python tools\fetch.py --repair
 ```
+
+### Pages that were saved before their data arrived (a spinner)
+
+When you finish clicking, fetch.py re-opens every page you saved in a hidden
+window, waits for its data, and saves that version:
+
+```
+[settle] re-opening 5 page(s) to capture them fully loaded…
+[settle] full page saved: https://www.streak.tech/discover-strategies
+[settle] 5/5 page(s) captured with their data
+```
+
+So /discover-strategies shows the strategy list instead of a spinner.
+
+### Switches and dropdowns
+
+The app draws its switches and menus with JavaScript. In the offline copy:
+
+* switches are redrawn as real switches and **toggle when clicked** (CSS only)
+* a native `<select>` dropdown **opens and can be changed**
+* menus that are `<details>` open on click
+
+Buttons that opened a pop-up panel or filtered a list stay non-functional: those
+need the app's JavaScript, which an offline copy does not run.

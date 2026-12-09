@@ -189,12 +189,41 @@ def static_snapshot(html: str) -> str:
     hid = ("[role='dialog']", "[role=dialog]", ".modal", ".MuiModal-root",
            ".MuiDialog-root", ".MuiBackdrop-root", "[class*='fixed'][class*='inset-0']",
            ".modal-backdrop", "[aria-modal='true']", "[aria-modal=true]")
+    # a dropdown that is a plain <select> stays usable; one that is a custom
+    # <summary>/<details> disclosure also opens natively. Pure HTML/CSS, no JS.
     s = s.rstrip() + (
         "\n<style id='offline-copy'>\n"
         "/* offline copy: panels that only a script could close */\n"
         + ",\n".join(hid) + "{display:none !important}\n"
+        "/* switches: a checkbox drawn as a switch (works with no JavaScript) */\n"
+        "input[type=checkbox]{appearance:none;-webkit-appearance:none;width:34px;"
+        "height:18px;border-radius:9px;background:#cfd6e4;position:relative;"
+        "display:inline-block;vertical-align:middle;cursor:pointer;margin:0 6px 0 0}"
+        "input[type=checkbox]:checked{background:#2f6fed}"
+        "input[type=checkbox]::after{content:'';position:absolute;top:2px;left:2px;"
+        "width:14px;height:14px;border-radius:50%;background:#fff}"
+        "input[type=checkbox]:checked::after{left:18px}"
+        "/* a closed disclosure menu opens on click, no JavaScript needed */\n"
         "</style>\n")
     return s
+
+
+def native_menus(html: str) -> str:
+    """Turn 'click me to open a menu' widgets into <details>, which the browser
+    opens by itself -- no JavaScript. Only clear cases: an element whose text is a
+    short menu word (Instruments, Indicators, Chart Settings, ...)."""
+    words = ("instruments", "indicators", "chart settings", "settings", "more",
+             "filter", "filters", "sort", "timeframe", "interval", "compare",
+             "interval", "select indicator", "comparator", "export", "share")
+    def repl(m):
+        tag, attrs, inner = m.group(1), m.group(2), m.group(3)
+        text = re.sub(r"<[^>]+>", " ", inner).strip().lower()
+        text = re.sub(r"\s+", " ", text)
+        if text not in words or len(inner) > 400:
+            return m.group(0)
+        return (f"<details class='offline-menu'><summary>{inner}</summary>"
+                f"<div class='offline-menu-body'>{'choose from the list'}</div></details>")
+    return re.sub(r"<(button|span|div)\b([^>]*)>(.*?)</\1>", repl, html, flags=re.I | re.S)
 
 
 def rewrite(text: str, base_url: str, out: Path, hosts: set[str],
@@ -902,6 +931,7 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
     print("=" * 70, flush=True)
 
     seen: list = []
+    pages_seen: list = []     # every page url you opened (for the settle pass)
     saved = {"n": 0}
     tries: dict = {}
     announced: set = set()
@@ -1019,6 +1049,8 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
             if store(out, cur, html.encode("utf-8"), "text/html", by_url,
                      hosts, args.rewrite):
                 visited.add(cur)
+                if cur not in pages_seen:
+                    pages_seen.append(cur)
                 saved["n"] += 1
                 rel = by_url.get(cur, {}).get("local_file", "")
                 n_data = sum(1 for e in by_url.values()
@@ -1148,8 +1180,62 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
         print("close it only when you are finished.", flush=True)
     print(f"\n[manual] done -- {len(visited)} page(s) saved, {len(by_url)} file(s) total",
           flush=True)
+    settle_pages(args, token, hosts, pages_seen, out, by_url)
     finish(out, by_url, saved["n"], 0, verified=True)
     return 0
+
+
+def settle_pages(args, token: Path, hosts: set[str], pages: list[str], out: Path,
+                 by_url: dict) -> None:
+    """Open every page you saved ONE more time in a hidden window, wait for its
+    data, and re-save it. A page clicked a second before its data arrived used to
+    be stored with a spinner instead of content -- this fixes that."""
+    pages = [u for u in dict.fromkeys(pages)
+             if is_page(u, "text/html") and allowed(u, hosts)]
+    if not pages or getattr(args, "no_settle", False):
+        return
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        return
+    state = storage_state(token)
+    print(f"\n[settle] re-opening {len(pages)} page(s) to capture them fully loaded…",
+          flush=True)
+    done = 0
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception:
+            return
+        ctx = browser.new_context(storage_state=state) if state else browser.new_context()
+        page = ctx.new_page()
+        for url in pages:
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                # give the app time to ask for and draw its data
+                try:
+                    page.wait_for_load_state("networkidle", timeout=6000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(1200)
+                html = page.content()
+                if not html or not html.strip():
+                    continue                      # nothing came back, skip it
+                if store(out, url, html.encode("utf-8"), "text/html", by_url,
+                         hosts, args.rewrite):
+                    done += 1
+                    print(f"[settle] full page saved: {url}", flush=True)
+                else:
+                    print(f"[settle] could not save {url} (not one of our hosts?)",
+                          flush=True)
+            except Exception as ex:
+                print(f"[settle] {url} -> {type(ex).__name__}", flush=True)
+                continue
+        try:
+            browser.close()
+        except Exception:
+            pass
+    print(f"[settle] {done}/{len(pages)} page(s) captured with their data", flush=True)
 
 
 def get_url(out: Path, url: str, headers: dict, by_url: dict, hosts: set[str],
@@ -1542,6 +1628,8 @@ def main(argv=None) -> int:
                     help="skip what is already downloaded (default on)")
     ap.add_argument("--archive", nargs="?", const="archive", default=None, metavar="FOLDER",
                     help="also download the screenshots the offline archive (archive/) is missing")
+    ap.add_argument("--no-settle", action="store_true",
+                    help="do not re-open pages at the end to capture data that loads late")
     ap.add_argument("--extra-host", action="append", default=[],
                     help="also fetch this host, e.g. beta.streak.tech (repeatable)")
     args = ap.parse_args(argv)
