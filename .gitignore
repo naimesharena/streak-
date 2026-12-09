@@ -1,14 +1,8 @@
-# Downloaded mirrors and login sessions must never be committed/shared
-mirror/
-mirror-after-login/
+# never commit your login or your downloaded copy
+token.json
 cookies.txt
 *.cookies.txt
-token.json
-*token*.json
-!archive/data/*.json
+mirror/
+mirror-after-login/
 __pycache__/
-
-# Dev-only files: kept on your disk, not needed to run/read the project
-tests/
-tools/download_streak.sh
 *.pyc

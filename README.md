@@ -1,186 +1,131 @@
-# streak.tech — Complete Website Archive (before shutdown)
+# streak.tech — 2 files, nothing else
 
-> **⚠️ Deadline: Streak shuts down 10 December 2026, 4:00 PM IST.**
-> From that moment: no login, no strategies/scanners/charts, and **all user
-> data (saved strategies, scanner configs, charts, preferences) is permanently
-> deleted**. Support (`support@streak.tech`) also ends. See
-> [`archive/notice.html`](archive/notice.html) (original:
-> <https://www.streak.tech/notice>, notice dated 19 Nov 2026).
+**Deadline: 10 December 2026, 4:00 PM.** After that the site, the login and your
+data are gone.
 
-> ✅ **Shortest version — dashboard data only: [`DO_THIS.md`](DO_THIS.md)** (4 clicks)
->
-> 🚀 **Full walkthrough: [`START_HERE.md`](START_HERE.md)**
-> (setup → login → download 2 → record 2b → check 3 → browse 4, in plain steps)
->
-> 📘 **Complete reference manual: [`GUIDE.md`](GUIDE.md)**
-> (install → Kite login → cookie export → download → resume missed pages →
-> JavaScript/`--render` → offline test → troubleshooting).
-
-This repo contains **(1)** a browsable offline archive of the entire public
-streak.tech website — every page in every menu / submenu / dropdown — and
-**(2)** a one-command downloader that captures the **login-gated dashboard**
-too, using *your own* Kite session, on *your own* machine.
-
-## 📁 What's inside
-
-| Path | What it is |
+| File | What it does |
 |---|---|
-| `archive/index.html` | Homepage replica + archive home (all menus as dropdowns) |
-| `archive/notice.html` | Discontinuation notice (full text) |
-| `archive/terms.html`, `privacy.html`, `disclosure.html` | Legal pages (all sections) |
-| `archive/login.html` | “Login with Kite” — how login works (collects **no** credentials) |
-| `archive/dashboard.html` | The dashboard behind login: full menu structure reconstructed from the official help centre + capture instructions |
-| `archive/your-data.html` | **Export your own strategies/scanners before deletion** — step-by-step |
-| `archive/help/` | Help centre: **38 articles** — Home Page (6), Scalper Mode (7), Strategies (17), Scanners (6), Advance Create (2) — each with original images |
-| `archive/help/faq.html` | **All 94 FAQ questions** in menu order (searchable), each linked to its original answer |
-| `archive/sitemap.html` + `archive/manifest.json` | Every captured URL → archived file (142 entries) |
-| `archive/data/seeds.txt` | Every discovered URL (main site + all help articles + all 94 FAQs) — the downloader's seed list |
-| `archive/data/faq-index.json` | Machine-readable FAQ index |
-| `tools/login_and_save.py` | PyCharm config **1**: opens a browser, you log in with Kite, saves `token.json` + `cookies.txt` |
-| `tools/download_streak.py` | PyCharm config **2**: BFS-crawls all menus/submenus/dropdowns/downloads HTML+CSS+JS/images, rewrites links for offline (`--rewrite`), resumes on re-run |
-| `tools/download_after_login.py` | PyCharm config **2b**: records the logged-in pages **you** click plus their JS/CSS/fonts/API JSON; `--report` shows what was captured; `--check-login` diagnoses `token.json` |
-| `tools/check_offline.py`, `tools/check_all.py` | PyCharm config **3**: proves every link resolves offline (`check_all` checks every folder you made) |
-| `tools/offline_server.py` | PyCharm config **4**: serves the copy so JS/menus/links behave like the live site |
-| `tools/inspect_mirror.py` | Diagnoses "404 / empty / wrong folder" without changing anything |
-| `tools/fetch_archive_images.py` | PyCharm config **3b**: saves the help-page screenshots and rebuilds `archive/` with them embedded |
-| `tools/build_archive.py` | Regenerates `archive/` from the captured text |
-| `.idea/runConfigurations/` | The six PyCharm run configurations (1, 2, 2b, 3, 3b, 4) |
+| `tools/fetch.py` | **Gets your data.** Checks your login → if it is missing/expired it opens a browser so you log in → then fetches the dashboard pages + their JavaScript/CSS/data → saves an updated `token.json`. Run it again any time; it only fetches what is new. |
+| `tools/check.py` | **Checks + shows it.** Proves every link works offline, then `--serve` starts the site and opens the browser. |
+| `archive/` | Ready-made copy of the public site (49 pages). Open `archive/index.html`. Needs nothing else. |
 
-Browse it: `python3 -m http.server 8000 --directory archive` → http://localhost:8000
+Everything else is deleted.
 
-## 🔐 The login / dashboard part — read this
+---
 
-The real trading website is **behind login**: `streak.tech/dashboard`
-(also `beta.streak.tech`, `streak.zerodha.com`, Kite widgets). Login is
-**“Login with Kite”** (Zerodha OAuth) — there is no Streak password, and
-Streak does not store broker passwords.
+## Use it — PyCharm
 
-Verified 2026-12-08: opening `/dashboard` **without** a session returns
-only the marketing homepage/login wall. Your private dashboard — your
-strategies, scanners, watchlists, holdings, orders — exists only under
-your login, so **nobody can download it for you without your session,
-and you must never share your Kite password, PIN, or session cookies
-with anyone** (including anyone offering to “download it for you”).
+Two run configurations exist; use them in this order.
 
-### Capture the logged-in site yourself (before 10 Dec, 4 PM)
+### 1. `1 Fetch data (login + download)`
 
-```bash
-# 1. Log in with Kite in your browser at streak.tech
-# 2. Export streak.tech cookies to cookies.txt
-#    (browser extension "Get cookies.txt LOCALLY", or DevTools F12 →
-#     Network → copy the Cookie: header of a streak.tech request)
-# 3. Run the mirror on your machine:
-python3 tools/download_streak.py --out mirror --cookies cookies.txt --rewrite --max-depth 8 --max-pages 5000
-#    (same command, just add: --cookies cookies.txt)
-# 4. Browse offline:
-python3 -m http.server 8000 --directory mirror/www.streak.tech
-#    → http://localhost:8000/dashboard/
-# 5. Delete cookies.txt afterwards. It is a login key!
+Press ▶ Run. It prints your login state first:
+
+```
+[login] token.json NOT found (looked in ...\token.json)
+LOGIN: a browser window opens. Click 'Login with Kite' and sign in YOURSELF
+[login] ✓ Saved ...\token.json
+[auto] page: https://www.streak.tech/dashboard
+    [data] https://www.streak.tech/api/strategies
+Done. This run added 118 file(s). Total: 402 files (14 pages, 96 data/API, 74 JS/CSS).
 ```
 
-The crawler follows every link in every menu/submenu/dropdown, plus
-links in JS bundles (SPA routes like Scalper/Strategies/Scanners),
-`robots.txt` and `sitemap.xml`, across `*.streak.tech` hosts, and saves
-pages + assets to `mirror/<host>/…` with `mirror/manifest.json`
-(url, file, status, title, size, sha256, discovered-from).
-`--list-only` just discovers URLs without downloading.
+If your login is still good it **skips** the login step and just fetches.
 
-**After-login data: MANUAL click, continual recording** with
-`tools/download_after_login.py` (PyCharm config **2b**, `--manual`
-default): YOU click/open any links you want in the logged-in browser,
-and the tool continually records only those pages + API/JSON data
-(your strategies, scanners, watchlists, holdings…) to
-`mirror-after-login/`. It does not auto-click or fetch random links
-(`--auto` exists only as an optional mode). Press Enter in the console
-or close the browser to stop.
+### 2. `2 Check offline + open site`
 
-## 📥 Download it yourself + run 100% offline (menus, popups, resume)
+Press ▶ Run. It checks, then opens the site:
 
-Full simple guide: [`OFFLINE.md`](OFFLINE.md). In short:
+```
+Checking mirror-after-login  (14 page(s), 402 recorded file(s)) ...
+✓ OK — every link in mirror-after-login works offline. (14 pages)
 
-```bash
-# Start from Page 1, crawl menus/dropdowns/popups/sub-pages recursively:
-python3 tools/download_streak.py https://www.streak.tech/dashboard \
-    --out mirror --cookies cookies.txt --rewrite --max-depth 8
-# Forgot something on Page 1 later? Re-run the SAME command:
-# resume is on by default — only new/missing pages are downloaded.
-# Optional (menus that appear only on click): add --render (Playwright).
-
-# Prove every link works offline, then run offline like online:
-python3 tools/check_offline.py mirror
-python3 tools/offline_server.py --out mirror --host www.streak.tech  # http://localhost:8000/
+[serve] your offline site: http://localhost:8000/
 ```
 
-**JavaScript:** yes — required (dashboard/menus/popups/navigation run on
-JS) and downloaded: every `<script src>`, JS-bundle asset path and lazy
-chunk is saved, and `--render` additionally captures every JS/CSS/JSON
-file a real browser loads. Offline, saved JS runs like online (menus,
-popups, navigation); live API/trading data cannot, once the servers are
-gone. See [`OFFLINE.md`](OFFLINE.md) → “JavaScript”.
+Your browser opens. Click around. **Ctrl+C** (or the red ■) stops the server.
 
-New/changed in the downloader: positional start page (`START_URL`) +
-`--only-seed`, resume/incremental by default (`--force` to redo all),
-JS-bundle & `data-*` popup-link discovery, `--render` browser mode for
-click-only dropdowns, complete offline rewriting (HTML/CSS/srcset/
-fragments), plus `tools/offline_server.py` (SPA fallback) and
-`tools/check_offline.py` (link proof). Tests: 8 passing.
+That is the whole workflow. Two clicks.
 
-## 🌐 What was captured, and how
+---
 
-Crawled 2026-12-08 from `www.streak.tech` and `help.streak.tech`
-(all dropdown menus recursively):
+## Terminal, if you prefer typing
 
-- **Main site:** `/`, `/notice`, `/terms`, `/privacy`, `/disclosure`, `/login`
-  (feature cards: Scalper, Strategies, Scanners, Backtest; app-store links;
-  footer legal links).
-- **Help centre menus → submenus:**
-  - *Home Page:* Homepage, Holdings and Live Strategies Summary, Charts and
-    quick insights, Watchlist, Live Scanners, Live backtest
-  - *Scalper Mode:* Scalper, Key Features, Chart & Instrument Management,
-    Place Trades Directly from Charts, Positions/Open Orders/Order Book,
-    Option Chain and Watchlist, Configuring Indicators
-  - *Strategies:* Strategies, Create Strategy, Equity Strategy, Execution
-    Tab, Options Strategy, Underlying Based, Time Based, Strike Selection,
-    Payoff Graph, Payoff Metrics, What is Backtest?, Key Performance
-    Metrics, Daily/Monthly Returns, Transaction Details, Backtest
-    Assumptions, Backtest Errors, Trading Charges
-  - *Scanners:* What are Scanners?, Why Use Scanners?, Create Scanner,
-    My Scanners, Scanner Alerts, Advance Create: Scanners (MTF logic)
-  - *Advance Create:* Math Operators & Functions, Advanced Create
-  - *FAQ:* all **94 questions** (index + seeds; full answers captured by
-    the downloader)
-- **Dashboard (login-gated):** structure documented in
-  `archive/dashboard.html` from the help centre (Home dashboard, indices,
-  Technicals, Option Chain, Watchlist, Scalper terminal, Equity/Options
-  Traders, Execution tab, Discover, scanners/alerts, order book,
-  positions, notifications, profile). Byte-exact capture requires your
-  session via the tool above.
-
-One help article (“Underlying Based Options Strategy”) returned no body
-text when fetched (script-loaded); its menu entry is archived with a
-note, and it is seeded for the downloader.
-
-### Honest limitations
-
-- This sandbox cannot reach streak.tech directly (egress-blocked), so
-  archive pages were captured via page fetches on 2026-12-08 and rebuilt
-  as clean offline webpages; images still reference the original hosts
-  while they're up. The downloader (run on your machine, before shutdown)
-  saves byte-exact HTML **and** all image/CSS/JS files locally.
-- Legal pages are archived section-by-section in faithful condensed form;
-  run the downloader for byte-exact originals.
-- Old public `/strategy/<slug>` and `/scanner/<slug>` URLs now return the
-  homepage/login wall without a session; with your session the crawler
-  will capture whatever they resolve to.
-
-## ✅ Verify
-
-```bash
-python3 -m unittest discover -s tests -v     # downloader tests (localhost)
-python3 tools/build_archive.py               # rebuild archive/
-python3 tools/download_streak.py --help
+```bat
+python tools\fetch.py                :: everything: login + download
+python tools\check.py --serve        :: check, then open the site
 ```
 
-*Preservation copy made because the service is shutting down and user
-data will be deleted. © 2026 Streak (Streak AI Technologies Pvt. Ltd.).
-Original site: <https://www.streak.tech/> · Help: <https://help.streak.tech/>*
+Useful extras:
+
+| Command | When |
+|---|---|
+| `python tools\fetch.py --manual` | You want to click the pages yourself instead of automatic |
+| `python tools\fetch.py --all-pages` | Also try every known dashboard page (orders, positions, alert… ) |
+| `python tools\fetch.py --page /orders --page /positions` | Specific pages only |
+| `python tools\fetch.py --check-login` | Just tell me if the login still works |
+| `python tools\fetch.py --report` | Just tell me what is already downloaded |
+| `python tools\fetch.py --static` | No browser (uses cookies + token only) |
+| `python tools\check.py` | Check only, do not open the site |
+| `python tools\check.py --port 8080` | Port 8000 is busy |
+
+---
+
+## How the login logic works (what you asked for)
+
+```
+fetch.py starts
+   │
+   ├─ token.json exists and looks valid?  ── yes ──► go straight to fetching
+   │
+   └─ no / expired ──► open browser ► you log in with Kite ► save token.json
+                       └─ still nothing after 5 min ──► stop with a clear message
+```
+
+It never asks you for your password; you type it into Kite's own page.
+`token.json` stays on your computer. Delete it after the deadline.
+
+If you get signed out later, just run `fetch.py` again — it notices and
+re-opens the login.
+
+---
+
+## How to know the offline copy really works
+
+1. `python tools\check.py --serve`
+2. Look for `✓ OK — every link … works offline`.
+3. In the browser: click a menu, open a strategy, press Back.
+4. Now **turn off Wi-Fi** and click more pages. Still fine = truly offline.
+
+**Don't double-click the HTML files** — the site needs JavaScript, and
+browsers block that on `file://`. Always use `check.py --serve`.
+
+---
+
+## What you get
+
+| Saved | Why it matters |
+|---|---|
+| Your dashboard pages | what you see after login |
+| JavaScript + CSS | without these pages are blank/unstyled |
+| **Your data as JSON/API** | strategies, conditions, scanners, orders, holdings |
+| Fonts / images / icons | so it looks normal |
+
+Limit: you can **read** your strategies offline, but you cannot re-import
+them into another platform. For anything you may reuse, screenshot the
+condition builder too.
+
+---
+
+## If something goes wrong
+
+| Message | Fix |
+|---|---|
+| `Playwright not installed` | In PyCharm Terminal: `pip install playwright` then `playwright install chromium` |
+| `no signed-in session detected` | Log in fully in the window that opened (Kite PIN/OTP), then wait |
+| `[login] NOT signed in: … -> https://www.streak.tech/` | Session expired mid-run. Run `fetch.py` again and log in |
+| `✗ N problem(s)` from check.py | Run `fetch.py` again — it fetches only what is missing |
+| Site unstyled | Run `fetch.py` again and open the pages more slowly so the CSS loads |
+| `folder not found: mirror-after-login` | You have not fetched yet: run `fetch.py` |
+| Port busy | `python tools\check.py --serve --port 8080` |
+| `beta.streak.tech` missing | `python tools\fetch.py --extra-host beta.streak.tech` |

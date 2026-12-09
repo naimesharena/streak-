@@ -1,0 +1,886 @@
+#!/usr/bin/env python3
+"""
+fetch.py -- ONE script that gets all your data. Nothing else needed.
+
+What it does, in order (no thinking required):
+
+  1. CHECKS your saved login (token.json).
+  2. If the login is missing or expired, it OPENS A BROWSER so you log in
+     with Kite yourself, then saves token.json + cookies.txt.
+  3. FETCHES everything: the logged-in pages you need (dashboard, strategies,
+     scanners, orders, positions, holdings, watchlists ...) plus the files
+     those pages need (JavaScript, CSS, fonts, images, API/JSON data).
+  4. Saves an updated token.json and a summary page (index.html).
+
+Run it as often as you like: it RESUMES and only fetches what is new or
+missing. Nothing is downloaded twice.
+
+Usage (PyCharm: run config "1 Fetch data (login + download)"):
+
+  python tools/fetch.py                     # normal use
+  python tools/fetch.py --manual            # you click the pages yourself
+  python tools/fetch.py --static            # no browser (cookies+token only)
+  python tools/fetch.py --check-login       # only report the saved login
+  python tools/fetch.py --report            # only report what is downloaded
+
+Then check + view it offline:   python tools/check.py --serve
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parent.parent
+SITE = "https://www.streak.tech"
+START = SITE + "/dashboard"
+OUT = "mirror-after-login"
+
+# Pages worth grabbing automatically (the app's own menus). Cheap and safe:
+# we only NAVIGATE to them -- nothing is ever clicked, so no order is placed.
+ROUTES = [
+    "/dashboard", "/my-strategies", "/discover-strategies",
+    "/my-scanners", "/discover-scanners", "/live-alerts", "/live-trades",
+    "/markets", "/orders", "/positions", "/holdings", "/watchlists",
+    "/scalper", "/technicals", "/profile", "/settings",
+    "/strategy?defaultType=equity", "/strategy?defaultType=options",
+]
+ASSET_EXTS = {".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+              ".avif", ".svg", ".ico", ".cur", ".woff", ".woff2", ".ttf", ".otf",
+              ".eot", ".json", ".xml", ".txt", ".map", ".wasm", ".mp4", ".webm", ".pdf"}
+SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "data:", "blob:", "about:")
+
+_ATTR = re.compile(r"""(?:href|src|action|poster|data-url|data-href|data-src)\s*=\s*["']([^"']+)["']""", re.I)
+_CSSURL = re.compile(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)""", re.I)
+_ASSPATH = re.compile(r"""["']((?:https?://|//|/|\w[\w.-]*/)[^"'\s\\]+\.(?:%s))["']"""
+                      % "|".join(e.lstrip(".") for e in ASSET_EXTS), re.I)
+_CHUNK = re.compile(r"""["']((?:static|_next)/[^"'\s\\]+\.(?:js|mjs|css|svg|png|jpe?g|gif|webp|avif|ico|cur|wasm|woff2?|ttf|otf))["']""", re.I)
+_CHUNK_BARE = re.compile(r"""["']((?:static/)?chunks/[\w.-]+\.js)["']""", re.I)
+_ROUTE = re.compile(r"""["'](/[a-z][\w\-/]*)["']""", re.I)
+
+
+# ------------------------------------------------------------------ helpers
+def utf8():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def origin(u: str) -> str:
+    p = urllib.parse.urlparse(u)
+    return f"{p.scheme}://{p.netloc}"
+
+
+def normalise(url: str, base: str | None = None) -> str | None:
+    if not url:
+        return None
+    url = url.strip()
+    if not url or url.startswith(SKIP_SCHEMES):
+        return None
+    full = urllib.parse.urljoin(base or "", url)
+    p = urllib.parse.urlparse(full)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        return None
+    return urllib.parse.urlunparse(p._replace(fragment=""))
+
+
+def allowed(url: str, hosts: set[str]) -> bool:
+    h = urllib.parse.urlparse(url).hostname or ""
+    return any(h == x or h.endswith("." + x) for x in hosts)
+
+
+_EXT_OF_CTYPE = {"application/json": ".json", "text/json": ".json", "text/plain": ".txt",
+                 "application/xml": ".xml", "text/xml": ".xml", "text/csv": ".csv"}
+
+
+def local_path(url: str, out: Path, ctype: str = "") -> Path:
+    """URL -> file under out/<host>/... ; query strings get a suffix, and
+    nothing can escape `out` (Windows-safe)."""
+    p = urllib.parse.urlparse(url)
+    host = p.hostname or "site"
+    raw = urllib.parse.unquote(p.path or "/")
+    ext = _EXT_OF_CTYPE.get((ctype or "").split(";")[0].strip().lower())
+    if raw.endswith("/"):
+        raw += "index" + (ext or ".html")
+    elif "." not in PurePosixPath(raw).name:
+        raw += "/index" + (ext or ".html") if not ext else ext
+    parts = [s for s in raw.split("/") if s not in ("", ".")]
+    parts = ["__" if s == ".." else s for s in parts] or ["index.html"]
+    if p.query:
+        q = re.sub(r"[^A-Za-z0-9._-]+", "_", p.query)[:80]
+        parts[-1] = f"{parts[-1]}__{q}"
+    if ext and not parts[-1].lower().endswith(ext):
+        parts[-1] = re.sub(r"\.html$", ext, parts[-1])
+    dest = Path(out) / host
+    for seg in parts:
+        dest = dest / seg
+    return dest
+
+
+def relative(dest: Path, out: Path) -> str:
+    try:
+        return str(dest.relative_to(out))
+    except ValueError:
+        return str(Path(dest).resolve().relative_to(Path(out).resolve()))
+
+
+def rewrite(text: str, base_url: str, out: Path, hosts: set[str]) -> str:
+    """Point internal links at the local files so the copy works offline."""
+    text = re.sub(r"<base\b[^>]*>", "", text, flags=re.I)
+    page = local_path(base_url, out)
+
+    def to_rel(raw: str) -> str:
+        raw = raw.strip()
+        if not raw or raw.startswith("#") or raw.lower().startswith(SKIP_SCHEMES):
+            return raw
+        full = normalise(raw, base_url)
+        if not full or not allowed(full, hosts):
+            return raw
+        frag = urllib.parse.urlparse(urllib.parse.urljoin(base_url, raw)).fragment
+        try:
+            rel = os.path.relpath(local_path(full, out), page.parent)
+        except ValueError:
+            return raw
+        return rel + (f"#{frag}" if frag else "")
+
+    text = re.sub(r"""((?:srcset)\s*=\s*)(["'])(.*?)\2""",
+                  lambda m: f"{m.group(1)}{m.group(2)}{', '.join(to_rel(c.strip().split()[0]) + (' ' + c.strip().split(None, 1)[1] if len(c.strip().split(None, 1)) > 1 else '') for c in m.group(3).split(',') if c.strip())}{m.group(2)}",
+                  text, flags=re.I | re.S)
+    text = re.sub(r"""((?:href|src|action|poster|data-url|data-href|data-src|cite)\s*=\s*)(["'])(.*?)\2""",
+                  lambda m: f"{m.group(1)}{m.group(2)}{to_rel(m.group(3))}{m.group(2)}",
+                  text, flags=re.I | re.S)
+    text = re.sub(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)""",
+                  lambda m: f"url({m.group(1)}{to_rel(m.group(2))}{m.group(1)})", text, flags=re.I)
+    return text
+
+
+_PATHISH = re.compile("""^(?:https?://|//|/|\.\.?/|[\w.-]+/)""")
+_EXT_OK = re.compile("""\.(?:js|mjs|css|map|json|xml|txt|html?|png|jpe?g|gif|webp|avif|svg|ico|cur|
+                          woff2?|ttf|otf|eot|wasm|mp4|webm|pdf)$""", re.I | re.X)
+
+
+def asset_ref(ref: str) -> bool:
+    """Minified JS is full of non-links (e.src="save", t.href="restore").
+    Only keep things that look like a file or a path."""
+    ref = (ref or "").strip()
+    if not ref or len(ref) < 2 or any(c in ref for c in ' ${}`"\''):
+        return False
+    if ref.startswith("/api/") or "/api/" in ref:
+        return True
+    return bool(_EXT_OK.search(ref) or _PATHISH.match(ref))
+
+
+def links_in(text: str, strict: bool = False) -> list[str]:
+    found = _ATTR.findall(text) + [m.group(2) for m in _CSSURL.finditer(text)]
+    found += _ASSPATH.findall(text) + _ROUTE.findall(text)
+    for rel in _CHUNK.findall(text) + _CHUNK_BARE.findall(text):
+        rel = rel.lstrip("/")
+        found += ["/_next/" + rel, "/" + rel]
+    seen, out = set(), []
+    for u in found:
+        if strict and not asset_ref(u):
+            continue
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+# -------------------------------------------------------------------- token
+def resolve_token(name: str) -> Path:
+    p = Path(name)
+    if p.exists():
+        return p
+    return ROOT / name
+
+
+def token_summary(path: Path) -> dict:
+    """Counts only -- never prints a cookie or token value."""
+    info = {"path": path, "exists": path.exists(), "cookies": 0, "expired": 0,
+            "site_cookies": 0, "keys": [], "auth": False, "usable": False}
+    if not path.exists():
+        return info
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return info
+    now = time.time()
+    items = data.get("cookies") if isinstance(data, dict) else data
+    for c in items if isinstance(items, list) else []:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        info["cookies"] += 1
+        if "streak" in (c.get("domain") or ""):
+            info["site_cookies"] += 1
+        exp = c.get("expires") or c.get("expiry") or 0
+        if isinstance(exp, (int, float)) and 0 < exp < now:
+            info["expired"] += 1
+    if isinstance(data, dict):
+        ls = data.get("local_storage") or data.get("origins") or {}
+        info["keys"] = sorted(ls.keys())[:8] if isinstance(ls, dict) else []
+        blob = json.dumps(data).lower()
+        info["auth"] = "bearer " in blob or '"authorization"' in blob or '"access_token"' in blob
+    info["usable"] = info["site_cookies"] > 0 or info["keys"] or info["auth"]
+    return info
+
+
+def print_login(info: dict):
+    if not info["exists"]:
+        print(f"[login] token.json NOT found (looked in {info['path']})")
+        return
+    print(f"[login] token.json: {info['path']}")
+    print(f"[login] cookies: {info['cookies']} total, {info['site_cookies']} for streak.tech, "
+          f"{info['expired']} expired; storage keys: {', '.join(info['keys']) or 'none'}; "
+          f"auth token: {'yes' if info['auth'] else 'no'}")
+
+
+def storage_state(path: Path) -> dict | None:
+    """Playwright storage_state from token.json (expired cookies dropped)."""
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    now = time.time()
+    cookies, ls = [], {}
+    raw = data.get("cookies") if isinstance(data, dict) else data
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict) or not c.get("name") or not c.get("value"):
+            continue
+        exp = c.get("expires") or c.get("expiry") or -1
+        if isinstance(exp, (int, float)) and 0 < exp < now:
+            continue
+        ck = {"name": c["name"], "value": c["value"],
+              "domain": c.get("domain") or ".streak.tech",
+              "path": c.get("path") or "/"}
+        ss = (c.get("sameSite") or "Lax").capitalize()
+        ck["sameSite"] = ss if ss in ("Strict", "Lax", "None") else "Lax"
+        if c.get("httpOnly"):
+            ck["httpOnly"] = True
+        if c.get("secure"):
+            ck["secure"] = True
+        cookies.append(ck)
+    if isinstance(data, dict):
+        ls = data.get("local_storage") or {}
+    if not cookies and not ls:
+        return None
+    state = {"cookies": cookies, "origins": []}
+    if isinstance(ls, dict) and ls:
+        state["origins"].append({"origin": origin(START),
+                                 "localStorage": [{"name": k, "value": str(v)} for k, v in ls.items()]})
+    return state
+
+
+def cookies_of(path: Path) -> dict:
+    st = storage_state(path)
+    return {c["name"]: c["value"] for c in (st or {}).get("cookies", [])}
+
+
+def auth_header(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        blob = path.read_text(encoding="utf-8")
+    except Exception:
+        return {}
+    m = re.search(r'"(?:access_?token|jwt|id_token|Bearer)"\s*:\s*"([^"]{10,})"', blob, re.I)
+    if not m:
+        m = re.search(r"Bearer\s+([A-Za-z0-9._\-]{20,})", blob)
+    if not m:
+        return {}
+    v = m.group(1)
+    return {"Authorization": v if v.lower().startswith("bearer ") else f"Bearer {v}"}
+
+
+def save_login(cookies, final_url, local: dict, session: dict) -> tuple[Path, Path]:
+    now = int(time.time())
+    payload = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "url": final_url, "cookies": cookies,
+               "local_storage": local, "session_storage": session}
+    tp = ROOT / "token.json"
+    cp = ROOT / "cookies.txt"
+    tp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in cookies:
+        dom = c.get("domain") or ""
+        exp = int(c.get("expires") or 0) if isinstance(c.get("expires"), (int, float)) else 0
+        lines.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE",
+                                c.get("path") or "/", "TRUE" if c.get("secure") else "FALSE",
+                                str(max(exp, 0)), c.get("name", ""), c.get("value", "")]))
+    cp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return tp, cp
+
+
+# ------------------------------------------------------------------- saving
+def load_manifest(out: Path) -> dict:
+    fp = out / "manifest.json"
+    if not fp.exists():
+        return {}
+    try:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+        items = data.get("pages") if isinstance(data, dict) else data
+        return {e["url"]: e for e in items if e.get("url")}
+    except Exception:
+        return {}
+
+
+def save_manifest(out: Path, by_url: dict):
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "manifest.json").write_text(json.dumps(
+        {"site": SITE, "saved": time.strftime("%Y-%m-%d %H:%M"), "pages": list(by_url.values())},
+        indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+LOGIN_WALL = ("login with kite", "sign in to streak", "session expired")
+
+
+def is_login_wall(url: str, body: bytes, ctype: str) -> bool:
+    """A saved login page looks like data but is useless -- stop instead."""
+    if "html" not in (ctype or "") and Path(urllib.parse.urlparse(url).path).suffix.lower() not in ("", ".html", ".htm"):
+        return False
+    text = body.decode("utf-8", "ignore").lower()
+    if len(text) > 200_000:
+        text = text[:200_000]
+    return any(w in text for w in LOGIN_WALL) and "/dashboard" not in url
+
+
+def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
+          hosts: set[str], rewrite_links: bool = True, guard: bool = True) -> bool:
+    if not body or not allowed(url, hosts):
+        return False
+    if guard and is_login_wall(url, body, ctype):
+        print(f"    [login] {url} is the LOGIN page, not your data -- not saved.")
+        raise PermissionError("login wall")
+    return _store_file(out, url, body, ctype, by_url, rewrite_links)
+
+
+def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
+                rewrite_links: bool = True) -> bool:
+    dest = local_path(url, out, ctype)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
+        data = body
+        if rewrite_links and ("html" in ctype or ext in (".html", ".htm", ".css")):
+            try:
+                data = rewrite(body.decode("utf-8", "ignore"), url, out, hosts).encode("utf-8")
+            except Exception:
+                data = body
+        dest.write_bytes(data)
+    except Exception as e:
+        print(f"    [warn] could not save {url}: {e}")
+        return False
+    by_url[url] = {"url": url, "local_file": relative(dest, out),
+                   "content_type": (ctype or "").split(";")[0], "bytes": len(data),
+                   "sha256": hashlib.sha256(data).hexdigest()}
+    return True
+
+
+def is_page(url: str, ctype: str) -> bool:
+    ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
+    return "html" in (ctype or "") or ext in (".html", ".htm") or (not ext and "json" not in ctype)
+
+
+def is_data(url: str, ctype: str) -> bool:
+    path = urllib.parse.urlparse(url).path.lower()
+    return ("json" in (ctype or "") or path.endswith(".json")
+            or "/api/" in path or "api." in (urllib.parse.urlparse(url).hostname or ""))
+
+
+# ---------------------------------------------------------------- 1) browser
+def do_login(args) -> bool:
+    """Open a window, let the user sign in, save token.json. Returns True if
+    a login was captured."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        print("[login] Playwright not installed. Run once in PyCharm's Terminal:")
+        print("        pip install playwright")
+        print("        playwright install chromium")
+        print("[login] (or pass --cookies cookies.txt / --cookie-string 'a=b; c=d')")
+        return False
+    print("=" * 68)
+    print("LOGIN: a browser window opens. Click 'Login with Kite' and sign in")
+    print("YOURSELF (password / PIN / OTP). Nothing is typed into this script.")
+    print("It saves token.json as soon as you are signed in.")
+    print("=" * 68)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False)
+        ctx = browser.new_context()
+        page = ctx.new_page()
+        try:
+            page.goto(START, wait_until="domcontentloaded", timeout=60000)
+        except Exception:
+            pass
+        deadline = time.time() + args.login_timeout
+        last = ""
+        while time.time() < deadline:
+            try:
+                url = page.url
+            except Exception:
+                break
+            path = urllib.parse.urlparse(url).path.rstrip("/") or "/"
+            body = ""
+            try:
+                body = page.inner_text("body")[:2000].lower()
+            except Exception:
+                pass
+            signed = (path not in ("", "/", "/login") and "login with kite" not in body
+                      and "sign in" not in body[:200])
+            if signed:
+                if url == last:
+                    time.sleep(3)  # let the session settle before saving
+                    try:
+                        local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
+                        session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
+                    except Exception:
+                        local, session = {}, {}
+                    tp, cp = save_login(ctx.cookies(), page.url, local, session)
+                    if token_summary(tp)["usable"]:
+                        print(f"[login] ✓ Saved {tp}")
+                        print(f"[login] ✓ Saved {cp}")
+                        print("[login] keep these private; delete them after the deadline.")
+                        browser.close()
+                        return True
+                last = url
+            try:
+                page.wait_for_timeout(1000)
+            except Exception:
+                break
+        print("[login] no signed-in session detected -- nothing saved.")
+        try:
+            browser.close()
+        except Exception:
+            pass
+    return False
+
+
+# ------------------------------------------------------------- 2) no browser
+def run_static(args, token: Path, hosts: set[str]) -> int:
+    out = Path(args.out)
+    by_url = load_manifest(out) if args.resume else {}
+    done = {u for u, e in by_url.items() if e.get("local_file") and (out / e["local_file"]).exists()}
+    cookies = dict(cookies_of(token))
+    if args.cookie_string:
+        for part in args.cookie_string.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k:
+                cookies[k.strip()] = v.strip()
+    if args.cookies:
+        try:
+            for line in Path(args.cookies).read_text(encoding="utf-8", errors="ignore").splitlines():
+                f = line.strip().split("\t")
+                if len(f) >= 7 and not line.startswith("#"):
+                    cookies[f[5]] = f[6]
+        except Exception:
+            pass
+    headers = auth_header(token)
+    queue, seen, saved, failed = [(u, 0) for u in args.pages], set(), 0, 0
+    while queue:
+        url, depth = queue.pop(0)
+        url = normalise(url)
+        if not url or url in seen or not allowed(url, hosts):
+            continue
+        seen.add(url)
+        if url in done:
+            continue
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (fetch.py)",
+                                                       "Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()),
+                                                       **headers})
+            with urllib.request.urlopen(req, timeout=args.timeout) as r:
+                body, ctype, final = r.read(), r.headers.get("content-type", ""), r.geturl()
+            if store(out, url, body, ctype, by_url, hosts, args.rewrite):
+                saved += 1
+                if is_data(url, ctype):
+                    print(f"  [data] {url} ({len(body):,} bytes)")
+                crawl = is_page(url, ctype) or Path(url).suffix.lower() in (".js", ".mjs", ".css")
+                if crawl and depth < args.max_depth + 1:
+                    for link in links_in(body.decode("utf-8", "ignore"),
+                                         strict=Path(url).suffix.lower() in (".js", ".mjs", ".css", ".json")):
+                        n = normalise(link, final)
+                        if n and allowed(n, hosts) and n not in seen:
+                            queue.append((n, depth + 1))
+        except PermissionError:
+            print("[login] your saved login has expired. Run:  python tools/fetch.py   (then log in)")
+            return 2
+        except Exception as e:
+            failed += 1
+            print(f"  [skip] {url} ({type(e).__name__})")
+        time.sleep(args.delay)
+    finish(out, by_url, saved, failed)
+    return 0
+
+
+# ----------------------------------------------------------------- 3) manual
+def run_manual(args, token: Path, hosts: set[str]) -> int:
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        print("[manual] Playwright not installed: pip install playwright && playwright install chromium")
+        return 2
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    by_url = load_manifest(out) if args.resume else {}
+    state = storage_state(token)
+    seen_resp: list = []
+    done: set[str] = set()
+    print("=" * 68)
+    print("MANUAL: click/open whatever YOU want in the browser window.")
+    print("Only those pages + their data are recorded. Nothing is auto-clicked.")
+    print("Press ENTER here when you are finished.")
+    print("=" * 68)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False)
+        ctx = browser.new_context(storage_state=state) if state else browser.new_context()
+        page = ctx.new_page()
+        page.on("response", lambda r: seen_resp.append(r))
+        try:
+            page.goto(args.start, wait_until="domcontentloaded", timeout=60000)
+        except Exception:
+            pass
+        import threading
+        stop = threading.Event()
+        threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start()
+        idx, last_url, saved = 0, "", 0
+        while not stop.is_set():
+            try:
+                cur = page.url
+            except Exception:
+                break
+            if cur and is_page(cur, "text/html") and cur != last_url:
+                try:
+                    html = page.content()
+                    if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
+                        saved += 1
+                        print(f"[manual] page: {cur}")
+                    if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts):
+                        last_url = cur
+                except Exception:
+                    pass
+            while idx < len(seen_resp):
+                r = seen_resp[idx]
+                idx += 1
+                try:
+                    if r.status != 200:
+                        continue
+                    ctype = (r.headers or {}).get("content-type", "")
+                    suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
+                    if True:
+                        body = r.body()
+                        if store(out, r.url, body, ctype, by_url, hosts, args.rewrite):
+                            saved += 1
+                            print(f"    [data] {r.url}")
+                        if suffix in (".js", ".mjs", ".css"):
+                            # webpack chunk maps name files the page never requests itself
+                            for link in links_in(body.decode("utf-8", "ignore"), strict=True):
+                                n = normalise(link, r.url)
+                                if n and allowed(n, hosts) and n not in seen:
+                                    seen.add(n)
+                                    queue.append((n, depth + 1))
+                except Exception:
+                    continue
+            try:
+                page.wait_for_timeout(600)
+            except Exception:
+                break
+        try:
+            local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
+            session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
+            save_login(ctx.cookies(), page.url, local, session)
+            print("[login] token.json refreshed")
+        except Exception:
+            pass
+        try:
+            browser.close()
+        except Exception:
+            pass
+    finish(out, by_url, saved, 0)
+    return 0
+
+
+# ------------------------------------------------------------------- 4) auto
+def run_auto(args, token: Path, hosts: set[str]) -> int:
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        if token_summary(token)["usable"]:
+            print("[auto] Playwright is not installed, but your login works --")
+            print("       fetching without a browser instead (plain HTTP, same files).")
+            return run_static(args, token, hosts)
+        print("[auto] Playwright not installed. Run once in PyCharm's Terminal:")
+        print("       pip install playwright")
+        print("       playwright install chromium")
+        return 2
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    by_url = load_manifest(out) if args.resume else {}
+    done = {u for u, e in by_url.items() if e.get("local_file") and (out / e["local_file"]).exists()}
+    state = storage_state(token)
+    queue = [(normalise(u, SITE), 0) for u in args.pages]
+    seen, saved = set(), 0
+    print(f"[auto] fetching {len(queue)} page(s) + their files into {out}/")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=args.headless)
+        ctx = browser.new_context(storage_state=state) if state else browser.new_context()
+        page = ctx.new_page()
+        resp: list = []
+        page.on("response", lambda r: resp.append(r))
+        while queue:
+            url, depth = queue.pop(0)
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=int(args.timeout * 1000))
+                page.wait_for_timeout(1200)   # let the app fire its API calls
+            except Exception:
+                continue
+            landed = page.url
+            if is_page(landed, "text/html") and ("/login" in landed or landed.rstrip("/") in ("", SITE)):
+                print(f"[login] NOT signed in: {url} -> {landed}. Run without --static once to log in.")
+                break
+            try:
+                html = page.content()
+                if store(out, url, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
+                    saved += 1
+                    print(f"[auto] page: {url}")
+                if depth < args.max_depth:
+                    for link in links_in(html):
+                        n = normalise(link, landed)
+                        if n and allowed(n, hosts) and n not in seen:
+                            queue.append((n, depth + 1))
+            except Exception:
+                pass
+            while resp:
+                r = resp.pop(0)
+                try:
+                    if r.status != 200:
+                        continue
+                    ctype = (r.headers or {}).get("content-type", "")
+                    suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
+                    if is_data(r.url, ctype) or suffix in ASSET_EXTS:
+                        body = r.body()
+                        if store(out, r.url, body, ctype, by_url, hosts, args.rewrite):
+                            saved += 1
+                            print(f"    [data] {r.url}")
+                        if suffix in (".js", ".mjs", ".css", ".json") or "json" in ctype:
+                            for link in links_in(body.decode("utf-8", "ignore")):
+                                n = normalise(link, r.url)
+                                if n and allowed(n, hosts) and n not in seen:
+                                    seen.add(n)
+                                    queue.append((n, depth + 1))
+                except Exception:
+                    continue
+        try:
+            local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
+            session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
+            save_login(ctx.cookies(), page.url, local, session)
+        except Exception:
+            pass
+        try:
+            browser.close()
+        except Exception:
+            pass
+    finish(out, by_url, saved, 0)
+    return 0
+
+
+# ------------------------------------------------------------------ reporting
+# ------------------------------------------------- archive screenshots (no login)
+_ARCH_SRC = re.compile(r'<img[^>]+class="shot"[^>]*>', re.I)
+_ARCH_ATTR = re.compile(r'(src|data-original)\s*=\s*["\']([^"\']+)["\']', re.I)
+
+
+def fetch_archive_images(folder: Path, timeout: float = 30) -> int:
+    """Every help-page screenshot the archive is missing -> assets/uploads/.
+    Public files, so no login is needed. Safe to run again (skips existing)."""
+    got = failed = skipped = 0
+    for fp in sorted(folder.rglob("*.html")):
+        text = fp.read_text(encoding="utf-8", errors="ignore")
+        for tag in _ARCH_SRC.findall(text):
+            attrs = {k.lower(): v for k, v in _ARCH_ATTR.findall(tag)}
+            local, remote = attrs.get("src"), attrs.get("data-original")
+            if not local or not remote or remote.startswith(("data:", "#")):
+                continue
+            dest = (fp.parent / local).resolve()
+            if dest.is_file() and dest.stat().st_size > 0:
+                skipped += 1
+                continue
+            try:
+                req = urllib.request.Request(remote, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://help.streak.tech/"})
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    body = r.read()
+                if not body:
+                    raise ValueError("empty response")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(body)
+                got += 1
+                print(f"  [img] {remote.rsplit('/', 1)[-1]}  ({len(body):,} bytes)")
+            except Exception as ex:
+                failed += 1
+                print(f"  [img] FAILED {remote} -- {ex}")
+    print(f"[archive] screenshots: {got} downloaded, {skipped} already there"
+          + (f", {failed} failed" if failed else "") + f" -> {folder}/assets/uploads/")
+    return 0 if not failed else 1
+
+
+def finish(out: Path, by_url: dict, saved: int, failed: int):
+    save_manifest(out, by_url)
+    report(out, by_url)
+    pages = sum(1 for e in by_url.values()
+                if is_page(e["url"], e.get("content_type", "")) or "__" in Path(e["local_file"]).name)
+    data = sum(1 for e in by_url.values() if is_data(e["url"], e.get("content_type", "")))
+    js = sum(1 for e in by_url.values() if Path(e["url"]).suffix.lower() in (".js", ".mjs", ".css"))
+    print(f"\nDone. This run added {saved} file(s)" + (f", {failed} skipped/failed" if failed else "")
+          + f". Total: {len(by_url)} files ({pages} pages, {data} data/API, {js} JS/CSS).")
+    print(f"Summary page: {out}/index.html")
+    print("Next:  python tools/check.py --serve      (verify + open offline)")
+
+
+def report(out: Path, by_url: dict):
+    pages = [e for e in by_url.values() if "__" in Path(e["local_file"]).name
+             or is_page(e["url"], e.get("content_type", ""))]
+    data = [e for e in by_url.values() if is_data(e["url"], e.get("content_type", ""))]
+    code = [e for e in by_url.values() if Path(e["url"]).suffix.lower() in (".js", ".mjs", ".css")]
+    media = [e for e in by_url.values() if Path(e["url"]).suffix.lower() in
+             (".woff", ".woff2", ".ttf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
+              ".svg", ".ico", ".cur")]
+
+    def rows(items):
+        return "".join(f"<li><a href='{e['local_file']}'>{e['url']}</a> "
+                       f"<small>({e.get('bytes', 0):,} bytes)</small></li>"
+                       for e in sorted(items, key=lambda x: x["url"])[:400])
+    ok = bool(code)
+    doc = f"""<!doctype html><meta charset="utf-8"><title>Fetched data</title>
+<style>body{{font:15px system-ui;margin:32px;max-width:1000px}}h2{{margin-top:28px}}
+li{{margin:3px 0}}code{{background:#f2f4f7;padding:1px 5px;border-radius:4px}}</style>
+<h1>What fetch.py saved</h1>
+<p>Pages: <b>{len(pages)}</b> · Data/API: <b>{len(data)}</b> · JS/CSS: <b>{len(code)}</b> ·
+Fonts/images: <b>{len(media)}</b> · Total files: <b>{len(by_url)}</b></p>
+<p><b>{"✓ JavaScript and CSS are saved, so these pages work offline." if ok else
+     "⚠ No JavaScript/CSS yet — open more pages so the app's files are recorded."}</b></p>
+<p>Check + view: <code>python tools/check.py --serve</code></p>
+<h2>Pages</h2><ul>{rows(pages) or "<li>none yet</li>"}</ul>
+<h2>Your data (API / JSON)</h2><ul>{rows(data) or "<li>none yet</li>"}</ul>
+<h2>JavaScript / CSS</h2><ul>{rows(code) or "<li>none yet</li>"}</ul>"""
+    (out / "index.html").write_text(doc, encoding="utf-8")
+
+
+# ----------------------------------------------------------------------- main
+def main(argv=None) -> int:
+    utf8()
+    ap = argparse.ArgumentParser(description="Fetch your streak.tech data (login handled automatically).")
+    ap.add_argument("--out", default=OUT, help=f"folder to save into (default {OUT})")
+    ap.add_argument("--token", default="token.json", help="saved login file (default token.json)")
+    ap.add_argument("--start", default=START, help=f"first page (default {START})")
+    ap.add_argument("--page", action="append", default=[], dest="extra_pages",
+                    help="extra page to fetch (repeatable), e.g. --page /orders")
+    ap.add_argument("--all-pages", action="store_true",
+                    help="fetch every known dashboard page (default: the main ones)")
+    ap.add_argument("--manual", action="store_true", help="you click the pages yourself")
+    ap.add_argument("--auto", action="store_true", help="fetch automatically (default)")
+    ap.add_argument("--static", action="store_true", help="no browser: cookies+token only")
+    ap.add_argument("--headless", action="store_true", help="auto mode without a visible window")
+    ap.add_argument("--check-login", action="store_true", help="only report the saved login")
+    ap.add_argument("--report", action="store_true", help="only report what is already saved")
+    ap.add_argument("--cookies", help="cookies.txt alternative to token.json")
+    ap.add_argument("--cookie-string", help='raw cookies: "a=b; c=d"')
+    ap.add_argument("--no-login", action="store_true", help="never open the login window")
+    ap.add_argument("--login-timeout", type=float, default=300, help="seconds to wait for you to log in")
+    ap.add_argument("--max-depth", type=int, default=2)
+    ap.add_argument("--max-pages", type=int, default=60)
+    ap.add_argument("--delay", type=float, default=0.2)
+    ap.add_argument("--timeout", type=float, default=30)
+    ap.add_argument("--rewrite", action=argparse.BooleanOptionalAction, default=True,
+                    help="rewrite links so the copy works offline (default on)")
+    ap.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True,
+                    help="skip what is already downloaded (default on)")
+    ap.add_argument("--archive", nargs="?", const="archive", default=None, metavar="FOLDER",
+                    help="also download the screenshots the offline archive (archive/) is missing")
+    ap.add_argument("--extra-host", action="append", default=[],
+                    help="also fetch this host, e.g. beta.streak.tech (repeatable)")
+    args = ap.parse_args(argv)
+
+    out = Path(args.out)
+    token = resolve_token(args.token)
+
+    # --- screenshots for the offline archive: public files, no login needed.
+    # Runs on every fetch (it only downloads what is missing), and alone with
+    # --archive. Never fails the run.
+    arch_dir = Path(args.archive) if args.archive else Path("archive")
+    if args.archive or (arch_dir / "index.html").is_file():
+        print(f"[archive] checking screenshots in {arch_dir} ...")
+        try:
+            fetch_archive_images(arch_dir, args.timeout)
+        except Exception as ex:
+            print(f"[archive] skipped ({type(ex).__name__})")
+        if args.archive:
+            print(f"Check it:  python tools/check.py {arch_dir}")
+            return 0
+
+    # --- report only
+    if args.report:
+        by_url = load_manifest(out)
+        if not by_url:
+            print(f"[report] nothing downloaded in {out} yet.")
+            return 1
+        report(out, by_url)
+        pages = sum(1 for e in by_url.values() if "__" in Path(e["local_file"]).name
+                    or is_page(e["url"], e.get("content_type", "")))
+        data = sum(1 for e in by_url.values() if is_data(e["url"], e.get("content_type", "")))
+        code = sum(1 for e in by_url.values() if Path(e["url"]).suffix.lower() in (".js", ".mjs", ".css"))
+        print(f"[report] {out}: {len(by_url)} files ({pages} pages, {data} data, {code} JS/CSS)")
+        print(f"[report] wrote {out}/index.html")
+        return 0
+
+    # --- 1) login check
+    info = token_summary(token)
+    print_login(info)
+    if args.check_login:
+        print("[check-login] usable saved login:", "YES" if info["usable"] else "NO")
+        return 0 if info["usable"] else 2
+
+    have_cookies = bool(args.cookies or args.cookie_string) or info["usable"]
+    if not have_cookies:
+        print("[login] no usable login yet.")
+        if args.static:
+            print("[login] --static needs cookies: run  python tools/fetch.py  once without --static.")
+            return 2
+        if args.no_login:
+            print("[login] --no-login given, so stopping. Remove it to log in.")
+            return 2
+        if not do_login(args):
+            return 2
+        info = token_summary(token)
+        if not info["usable"]:
+            print("[login] still no usable login -- stopping.")
+            return 2
+
+    hosts = {"streak.tech", "streak.zerodha.com"} | {h.strip().lower() for h in args.extra_host if h.strip()}
+    args.pages = [args.start] + [normalise(u, SITE) for u in args.extra_pages]
+    if args.all_pages:
+        args.pages += [SITE + r for r in ROUTES]
+    args.pages = [p for p in dict.fromkeys(args.pages) if p]
+
+    if args.static:
+        print(f"[fetch] static mode (no browser) -> {out}/")
+        return run_static(args, token, hosts)
+    if args.manual:
+        return run_manual(args, token, hosts)
+    return run_auto(args, token, hosts)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
