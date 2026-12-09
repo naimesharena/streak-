@@ -19,7 +19,8 @@ permanently deleted. Full guide also in `archive/your-data.html`.
 3. Run (on your own machine, before the deadline):
    ```bash
    python3 tools/download_streak.py --out mirror --cookies cookies.txt --rewrite --max-depth 8 --max-pages 5000
-   # or: ./tools/download_streak.sh cookies.txt
+   # (equivalent: python tools/download_streak.py https://www.streak.tech/dashboard \
+   #   --out mirror --cookies cookies.txt --rewrite)
    ```
 4. Browse: `python3 -m http.server 8000 --directory mirror/www.streak.tech`
    → http://localhost:8000/dashboard/

@@ -408,7 +408,7 @@ write_html("your-data.html", layout("Your data: export before shutdown", """
 <li>Export cookies: install a \u201cGet cookies.txt LOCALLY\u201d style extension, or use browser DevTools (F12 \u2192 Network \u2192 any streak.tech request \u2192 copy its <code>Cookie:</code> header), and save as <code>cookies.txt</code>. <strong>Keep it private \u2014 it is effectively a login key. Delete it after mirroring.</strong></li>
 <li>On your computer (internet required \u2014 this sandbox cannot reach streak.tech directly):
 <pre>python3 tools/download_streak.py --out mirror --cookies cookies.txt --rewrite --max-depth 8 --max-pages 5000</pre>
-or simply: <pre>./tools/download_streak.sh cookies.txt</pre></li>
+or simply: <pre>python tools/download_streak.py https://www.streak.tech/dashboard --out mirror --cookies cookies.txt --rewrite</pre></li>
 <li>Browse: <code>python3 -m http.server 8000 --directory mirror/www.streak.tech</code> \u2192 http://localhost:8000/dashboard/</li>
 <li>Verify coverage: <code>mirror/manifest.json</code> / <code>manifest.csv</code> lists every URL, status and file.</li>
 </ol>

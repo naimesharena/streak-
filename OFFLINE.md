@@ -113,12 +113,6 @@ like the online server — so in-app navigation keeps working offline.
 > records only those pages + API/JSON data to `mirror-after-login/` —
 > it does not auto-fetch random links. See `LOGIN_AND_YOUR_DATA.md`.
 
-## One-command shortcut
-
-```bash
-./tools/download_streak.sh https://www.streak.tech/dashboard cookies.txt
-```
-
 ## JavaScript — yes, required, and downloaded
 
 This site's dashboard, menus, dropdowns, popups and page-to-page

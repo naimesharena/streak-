@@ -227,7 +227,8 @@ python3 tools/download_streak.py https://www.streak.tech/dashboard \
 
 ### 4.4 Shortcut (Mac/Linux)
 ```bash
-./tools/download_streak.sh https://www.streak.tech/dashboard cookies.txt
+python tools/download_streak.py https://www.streak.tech/dashboard \
+  --out mirror --cookies cookies.txt --rewrite
 ```
 
 ### Options explained

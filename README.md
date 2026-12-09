@@ -34,10 +34,15 @@ too, using *your own* Kite session, on *your own* machine.
 | `archive/sitemap.html` + `archive/manifest.json` | Every captured URL → archived file (142 entries) |
 | `archive/data/seeds.txt` | Every discovered URL (main site + all help articles + all 94 FAQs) — the downloader's seed list |
 | `archive/data/faq-index.json` | Machine-readable FAQ index |
-| `tools/download_streak.py` | **Full mirror tool** (stdlib only): BFS-crawls all menus/submenus/dropdowns incl. `/dashboard`, downloads HTML/CSS/JS/images, writes `manifest.json/csv`. Supports `--cookies` for the logged-in app |
-| `tools/download_streak.sh` | One-command wrapper |
-| `tools/build_archive.py` | Regenerates `archive/` from captured content |
-| `tests/` | Tests for the downloader (localhost crawl) |
+| `tools/login_and_save.py` | PyCharm config **1**: opens a browser, you log in with Kite, saves `token.json` + `cookies.txt` |
+| `tools/download_streak.py` | PyCharm config **2**: BFS-crawls all menus/submenus/dropdowns/downloads HTML+CSS+JS/images, rewrites links for offline (`--rewrite`), resumes on re-run |
+| `tools/download_after_login.py` | PyCharm config **2b**: records the logged-in pages **you** click plus their JS/CSS/fonts/API JSON; `--report` shows what was captured; `--check-login` diagnoses `token.json` |
+| `tools/check_offline.py`, `tools/check_all.py` | PyCharm config **3**: proves every link resolves offline (`check_all` checks every folder you made) |
+| `tools/offline_server.py` | PyCharm config **4**: serves the copy so JS/menus/links behave like the live site |
+| `tools/inspect_mirror.py` | Diagnoses "404 / empty / wrong folder" without changing anything |
+| `tools/fetch_archive_images.py` | PyCharm config **3b**: saves the help-page screenshots and rebuilds `archive/` with them embedded |
+| `tools/build_archive.py` | Regenerates `archive/` from the captured text |
+| `.idea/runConfigurations/` | The six PyCharm run configurations (1, 2, 2b, 3, 3b, 4) |
 
 Browse it: `python3 -m http.server 8000 --directory archive` → http://localhost:8000
 
@@ -64,7 +69,7 @@ with anyone** (including anyone offering to “download it for you”).
 #     Network → copy the Cookie: header of a streak.tech request)
 # 3. Run the mirror on your machine:
 python3 tools/download_streak.py --out mirror --cookies cookies.txt --rewrite --max-depth 8 --max-pages 5000
-#    or: ./tools/download_streak.sh cookies.txt
+#    (same command, just add: --cookies cookies.txt)
 # 4. Browse offline:
 python3 -m http.server 8000 --directory mirror/www.streak.tech
 #    → http://localhost:8000/dashboard/

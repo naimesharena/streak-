@@ -7,3 +7,8 @@ token.json
 *token*.json
 !archive/data/*.json
 __pycache__/
+
+# Dev-only files: kept on your disk, not needed to run/read the project
+tests/
+tools/download_streak.sh
+*.pyc
