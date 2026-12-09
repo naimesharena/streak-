@@ -20,6 +20,8 @@ Both are navigated with one command (config 4) at `http://localhost:8000/`.
 
 ---
 
+> ✅ **Dashboard data only? Read [`DO_THIS.md`](DO_THIS.md)** — the same 4 steps, no options.
+
 ## ⚡ If you only want the data INSIDE the dashboard (after login)
 
 Then **skip Step 2 entirely** and do this:

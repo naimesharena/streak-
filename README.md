@@ -7,7 +7,9 @@
 > [`archive/notice.html`](archive/notice.html) (original:
 > <https://www.streak.tech/notice>, notice dated 19 Nov 2026).
 
-> 🚀 **Just want to know what to do? → [`START_HERE.md`](START_HERE.md)**
+> ✅ **Shortest version — dashboard data only: [`DO_THIS.md`](DO_THIS.md)** (4 clicks)
+>
+> 🚀 **Full walkthrough: [`START_HERE.md`](START_HERE.md)**
 > (setup → login → download 2 → record 2b → check 3 → browse 4, in plain steps)
 >
 > 📘 **Complete reference manual: [`GUIDE.md`](GUIDE.md)**

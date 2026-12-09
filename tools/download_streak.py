@@ -242,7 +242,13 @@ def load_cookies_from_token(path: str) -> dict:
     Accepts: our format {"cookies":[{name,value,...}]}, Playwright
     storage_state {"cookies":[...]}, a bare list of cookies, or a plain
     {"name": "value"} dict."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    fp = Path(path)
+    if not fp.exists():
+        return {}          # caller reports the friendly hint
+    try:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
     cookies: dict[str, str] = {}
     items = data.get("cookies") if isinstance(data, dict) else data
     if isinstance(items, list):
@@ -533,12 +539,33 @@ def main(argv=None) -> int:
     cookies = load_cookies(args.cookies, args.cookie_string)
     auth_headers: dict = {}
     if getattr(args, "token", None):
-        cookies.update(load_cookies_from_token(args.token))
-        auth_headers = load_auth_header(args.token)
-        if auth_headers:
-            print("[login] using Authorization token from token.json for API data")
+        tp = Path(args.token)
+        if not tp.exists() and not (Path(__file__).resolve().parent.parent / args.token).exists():
+            print(f"[login] token.json not found at {tp} -- did you run PyCharm config 1 "
+                  f"(Login and Save Token) first?")
+            print("[login] continuing WITHOUT login: public pages will download, but "
+                  "/dashboard and the logged-in app will only save the login page.")
+            print("[login] dashboard-only data? stop this and use config 2b "
+                  "(download_after_login.py) instead -- it records the pages you click.")
+        else:
+            if not tp.exists():
+                tp = Path(__file__).resolve().parent.parent / args.token
+            cookies.update(load_cookies_from_token(str(tp)))
+            auth_headers = load_auth_header(str(tp))
+            if auth_headers:
+                print("[login] using Authorization token from token.json for API data")
     print(f"[login] replaying {len(cookies)} cookies (values never printed)" if cookies else
           "[login] no cookies supplied -- public pages only; dashboard will return the login wall")
+    start_is_app = bool(args.start_url) and "/dashboard" in args.start_url.lower()
+    if start_is_app and not cookies:
+        print("\n[stop] You asked to start at the dashboard but no login is available.")
+        print("[stop] Without it the site returns the marketing/login page and that is what")
+        print("[stop] would be saved. Fix it in one of these ways:")
+        print("   1) run PyCharm config 1 (Login and Save Token), wait for 'Saved token.json',")
+        print("      then run this again; or")
+        print("   2) use config 2b (download_after_login.py) -- it opens a browser so you can")
+        print("      log in by hand and it records the dashboard pages you click.")
+        return 2
 
     seeds: list[str] = ([args.start_url] if args.start_url else []) + list(args.seed)
     if not args.only_seed:
