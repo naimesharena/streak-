@@ -101,6 +101,11 @@ Client-side routes that have no file (SPA pages like
 `/dashboard/strategies`) fall back to the app's `index.html` — exactly
 like the online server — so in-app navigation keeps working offline.
 
+> **Only need after-login data?** You can skip `download_streak.py`
+> entirely and use `download_after_login.py` alone — it saves the pages
+> **plus** the JS/CSS/fonts/images and API/JSON the app loads. Prove it:
+> `python tools/download_after_login.py --report`.
+>
 > Note: pages whose *data* loads by API calls after login (your
 > strategy lists, live prices) are recorded with
 > `tools/download_after_login.py` (PyCharm config **2b**, manual mode):

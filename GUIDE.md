@@ -41,7 +41,7 @@ Everything else in this guide explains each step, options, and fixes.
 | Order | Run configuration (already in this repo) | File | What it does |
 |---|---|---|---|
 | **1st** | `1 Login and Save Token (FIRST)` | `tools/login_and_save.py` | Opens browser → you login with Kite → **auto-saves `token.json` + `cookies.txt`** in the project root |
-| **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json` |
+| **2nd** | `2 Download Streak Website` | `tools/download_streak.py` | Downloads whole site using `token.json`. **Optional if you only want after-login pages** — config 2b records their JS/CSS/JSON itself (see 6a) |
 | **2b** | `2b Download After-Login Data (Manual Click)` | `tools/download_after_login.py --manual` | **After-login data, MANUAL click + continual recording**: YOU click/open any links you want in the browser; the tool records ONLY those pages + API/JSON to `mirror-after-login/`. It does **not** auto-click or fetch random links. Press **Enter** in PyCharm console (or close browser) to stop. |
 | **3rd** | `3 Check Offline Links` | `tools/check_offline.py` | **Offline working check** — proves every link resolves offline |
 | — | `inspect_mirror.py` (terminal) | `tools/inspect_mirror.py` | If the offline site 404s or looks empty: tells you what your download actually contains and the exact command to run |
@@ -311,6 +311,45 @@ python3 tools/download_streak.py https://www.streak.tech/dashboard \
 
 ---
 
+## 6a. “Do I need `download_streak.py` if I only care about after-login data?”
+
+Short answer: **no, not mandatory** — `download_after_login.py` (config 2b)
+is self-contained. It records, for every page you open:
+
+| What | Example | Needed for offline? |
+|---|---|---|
+| The page itself | `dashboard/index.html` | yes |
+| JavaScript bundles | `_next/static/chunks/*.js` | **yes — the app won’t run without them** |
+| CSS + fonts | `*.css`, `*.woff2` | yes — otherwise plain unstyled pages |
+| Images/icons | `*.png`, `*.webp`, `*.svg` | nice to have |
+| Your data (API/JSON) | `/api/strategies`, `/api/orders` | **yes — this is the point** |
+
+So 2b is not “just HTML”: it records **the bundle of files the app loads**,
+which is why that folder can work offline on its own.
+
+When `download_streak.py` (config 2) is still worth it:
+- it crawls the **whole public site** (all menus/help/legal) automatically
+  instead of you clicking every page;
+- it downloads the **shared JS/CSS once** for all pages, so the after-login
+  folder stays small and reuses them (`--also mirror`);
+- it can capture the app shell of routes you don’t manually open.
+
+**Check what your recording really contains** (no browser, no network):
+
+```bash
+python tools/download_after_login.py --report
+```
+
+Output tells you page count, JS/CSS/font/image counts, API/JSON count, and
+whether it looks complete, e.g.
+`✓ Bundles saved (JS + CSS). These pages can work offline.`
+Add `--out <folder>` if you recorded somewhere else. It also rewrites
+`mirror-after-login/index.html` as a report page you can open.
+
+Only want the files/data and not the HTML snapshots? add `--no-dom`.
+
+---
+
 ## 6b. Download AFTER-LOGIN data (dashboard API data, not just pages)
 
 Pages alone are shells — your real data (strategies, scanners,
@@ -524,6 +563,10 @@ reused from earlier run). Filter for `"error"` non-empty or
 python tools/check_offline.py mirror
 python tools/check_offline.py mirror-after-login
 python tools/check_offline.py archive
+
+# Only after-login data? 2b alone is enough; check what it captured:
+python tools/download_after_login.py --report
+python tools/download_after_login.py --report --out mirror-after-login
 
 # Full download (login + JS + offline), start at dashboard:
 python3 tools/download_streak.py https://www.streak.tech/dashboard \

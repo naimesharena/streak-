@@ -315,6 +315,22 @@ def storage_state_from_token(token_path: Path) -> dict | None:
     return {"cookies": cookies, "origins": origins} if (cookies or origins) else None
 
 
+# Everything the app itself loads: JS/CSS bundles, fonts, images, JSON, wasm.
+BUNDLE_EXT = {".js", ".mjs", ".css", ".woff", ".woff2", ".ttf", ".otf", ".eot",
+              ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".avif",
+              ".wasm", ".json", ".map", ".mp4", ".webm"}
+
+
+def is_bundle(url: str, ctype: str = "") -> bool:
+    """A file the app needs to look/behave like online (JS/CSS/font/image)."""
+    path = urllib.parse.urlparse(url).path.lower()
+    ext = Path(path).suffix
+    if ext in BUNDLE_EXT:
+        return True
+    ct = (ctype or "").lower()
+    return any(k in ct for k in ("javascript", "text/css", "font/", "image/", "json"))
+
+
 def is_api_response(url: str, ctype: str) -> bool:
     p = urllib.parse.urlparse(url)
     path = p.path.lower()
@@ -346,19 +362,124 @@ def slug_for(url: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", urllib.parse.urlparse(url).path.strip("/") or "home")[:80]
 
 
+def bundle_report(by_url: dict) -> dict:
+    """Count what the recording actually contains, by kind -- the answer to
+    'did it download the bundles of files?'."""
+    kinds = {".js": 0, ".mjs": 0, ".css": 0, ".json": 0, "font": 0, "image": 0, "other": 0}
+    for e in by_url.values():
+        url, ct = e.get("url", ""), (e.get("content_type") or "").lower()
+        ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
+        if "html" in ct or ext in (".html", ".htm") or "__" in Path(e.get("local_file", "")).name:
+            continue
+        if ext in (".js", ".mjs"):
+            kinds[ext] += 1
+        elif ext == ".css" or "css" in ct:
+            kinds[".css"] += 1
+        elif ext == ".json" or "json" in ct or "/api/" in url:
+            kinds[".json"] += 1
+        elif ext in (".woff", ".woff2", ".ttf", ".otf", ".eot") or "font" in ct:
+            kinds["font"] += 1
+        elif ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".avif") or "image" in ct:
+            kinds["image"] += 1
+        elif ext:
+            kinds["other"] += 1
+    return kinds
+
+
 def write_summary(out: Path, by_url: dict, start: str):
     pages = [e for e in by_url.values() if "html" in (e.get("content_type") or "") or e["local_file"].endswith(".html")]
     apis = [e for e in by_url.values() if is_api_response(e["url"], e.get("content_type", ""))]
+    k = bundle_report(by_url)
+    js_css = k[".js"] + k[".mjs"] + k[".css"]
+    full = bool(js_css and (k[".json"] or apis))
+    verdict = ("\u2713 Bundles look complete: JavaScript + CSS + data saved, "
+               "the pages can work offline." if full else
+               "\u26a0 Only pages/HTML saved so far. Open more pages in the browser "
+               "(menus, dropdowns, strategy/scanner lists) so the app JS/CSS/JSON "
+               "get recorded too.")
     def rows(items):
-        return "".join(f"<li><a href='{e['local_file']}'>{e['url']}</a> "
-                       f"<small>({e['bytes']} bytes)</small></li>" for e in sorted(items, key=lambda x: x["url"]))
+        out_rows = []
+        for e in sorted(items, key=lambda x: x.get("url", "")):
+            lf, url = e.get("local_file", ""), e.get("url", "")
+            size = e.get("bytes")
+            if size is None:  # older/hand-made manifest entries have no size
+                fp = out / lf if lf else None
+                size = fp.stat().st_size if fp is not None and fp.is_file() else 0
+            out_rows.append(f"<li><a href='{lf}'>{url}</a> <small>({size} bytes)</small></li>")
+        return "".join(out_rows)
     html_doc = f"""<!doctype html><meta charset="utf-8"><title>After-login data captured</title>
 <h1>After-login data captured</h1><p>Start: {start}<br>
 Pages: {len(pages)} · API/JSON responses: {len(apis)} · Total files: {len(by_url)}</p>
 <h2>Pages (rendered HTML)</h2><ul>{rows(pages)}</ul>
 <h2>API / JSON data (strategies, scanners, watchlists, holdings, orders…)</h2><ul>{rows(apis) or '<li>none captured</li>'}</ul>
-<p>Full details: manifest.json in this folder.</p>"""
+<h2>Bundles (files the pages need to work offline)</h2>
+<table><tr><th>JavaScript</th><td>{k['.js']}</td><th>JS modules</th><td>{k['.mjs']}</td></tr>
+<tr><th>CSS</th><td>{k['.css']}</td><th>Fonts</th><td>{k['font']}</td></tr>
+<tr><th>Images</th><td>{k['image']}</td><th>JSON/API</th><td>{k['.json']}</td></tr>
+<tr><th>Other</th><td>{k['other']}</td><th>Pages</th><td>{len(pages)}</td></tr></table>
+<p><strong>{verdict}</strong></p>
+<p>Full details: manifest.json. Verify links: <code>python tools/check_offline.py {out.name} --also mirror</code></p>"""
     (out / "index.html").write_text(html_doc, encoding="utf-8")
+
+
+# ------------------------------------------------------------------ report
+def report_output(out: Path) -> int:
+    """Print (and write REPORT.html) exactly what the recording contains.
+    Answers 'do I need download_streak.py, or did this get the bundles?'
+    without opening the browser or touching the network."""
+    out = Path(out)
+    if not out.is_dir():
+        print(f"[report] folder not found: {out}")
+        print("[report] nothing recorded yet. Run config 2b (manual mode) first, "
+              "or point --out at your existing recording.")
+        return 1
+    by_url = ds.load_manifest(out)
+    if not by_url:  # no manifest: fall back to what is on disk
+        for fp in out.rglob("*"):
+            if fp.is_file():
+                by_url[str(fp.relative_to(out))] = {"url": fp.name, "local_file": str(fp.relative_to(out)),
+                                                    "content_type": "", "bytes": fp.stat().st_size}
+    pages = [e for e in by_url.values()
+             if "html" in (e.get("content_type") or "") or e["local_file"].endswith((".html", ".htm"))]
+    apis = [e for e in by_url.values() if is_api_response(e["url"], e.get("content_type", ""))]
+    k = bundle_report(by_url)
+    total = len(by_url)
+    print("=" * 68)
+    print(f"AFTER-LOGIN RECORDING: {out.resolve()}")
+    print(f"  pages (rendered HTML) : {len(pages)}")
+    print(f"  API / JSON data       : {len(apis)}")
+    print(f"  JavaScript / modules  : {k['.js']} / {k['.mjs']}")
+    print(f"  CSS                   : {k['.css']}")
+    print(f"  fonts                 : {k['font']}")
+    print(f"  images                : {k['image']}")
+    print(f"  other files           : {k['other']}")
+    print(f"  total files           : {total}")
+    js_css = k[".js"] + k[".mjs"] + k[".css"]
+    print("-" * 68)
+    if total == 0:
+        print("  This folder is EMPTY. Run config 2b and click some pages.")
+    elif not pages and not apis:
+        print("  Only bundles were saved (no pages). Open actual pages in the browser.")
+    elif not js_css:
+        print("  ⚠ No JavaScript/CSS recorded. Pages will look plain offline.")
+        print("    Re-run 2b and open pages slowly; the app's JS/CSS loads with them.")
+    else:
+        print("  ✓ Bundles saved (JS + CSS). These pages can work offline.")
+    if js_css and (k[".json"] or apis):
+        print("  ✓ Your data (API/JSON) is saved too.")
+    elif pages:
+        print("  ⚠ No API/JSON yet: your strategies/scanners data loads when you")
+        print("    open the strategies/scanners pages -- open them in 2b.")
+    write_summary(out, by_url, "(report)")
+    note = out / "REPORT.html"
+    note.write_text((out / "index.html").read_text(encoding="utf-8")
+                    .replace("After-login data captured", "Recording report"), encoding="utf-8")
+    print("-" * 68)
+    print(f"  Is it offline-perfect?  python tools/check_offline.py {out.name} --also mirror")
+    print(f"  Browse it              python tools/offline_server.py --out {out.name} "
+          f"--also mirror --host www.streak.tech")
+    print(f"  Written: {out / 'index.html'}")
+    return 0
 
 
 # ------------------------------------------------------------------ static
@@ -382,7 +503,11 @@ def run_static(args, cookies, auth_headers) -> int:
             status, ctype, body = ds.fetch(url, cookies, args.timeout, args.user_agent, auth_headers)
         except Exception as e:
             print(f"    failed: {e}"); continue
-        if not save_bytes(out, url, body, ctype, by_url, src, depth, args.extra_host):
+        ext0 = Path(urllib.parse.urlparse(url).path).suffix.lower()
+        is_page = "html" in ctype or ext0 in ("", ".html", ".htm")
+        if getattr(args, "no_dom", False) and is_page:
+            pass  # --no-dom: keep only bundles/data files
+        elif not save_bytes(out, url, body, ctype, by_url, src, depth, args.extra_host):
             continue
         if is_api_response(url, ctype):
             print(f"    [api] saved {len(body)} bytes JSON")
@@ -443,7 +568,7 @@ def flush_responses(responses, start_idx, out, by_url, source_url, extra_hosts):
                 continue
             ctype = (r.headers or {}).get("content-type", "")
             ext = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
-            if is_api_response(r.url, ctype) or ext in ds.ASSET_EXTS:
+            if is_api_response(r.url, ctype) or is_bundle(r.url, ctype) or ext in ds.ASSET_EXTS:
                 body = r.body()
                 if ext == ".css":
                     try:
@@ -456,6 +581,9 @@ def flush_responses(responses, start_idx, out, by_url, source_url, extra_hosts):
                     saved += 1
                     if is_api_response(r.url, ctype):
                         print(f"    [manual-record] API {r.url} ({len(body)} bytes)")
+                    else:
+                        kind = urllib.parse.urlparse(r.url).path.rsplit(".", 1)[-1].upper()
+                        print(f"    [manual-record] {kind or 'FILE'} {r.url} ({len(body)} bytes)")
         except Exception:
             continue
     return idx, saved
@@ -792,12 +920,18 @@ def main(argv=None) -> int:
                     help="point internal links in recorded pages at the local files so the after-login mirror also works offline (default: on; --no-rewrite keeps raw snapshots)")
     ap.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--extra-host", action="append", default=[])
+    ap.add_argument("--report", action="store_true",
+                    help="no browser: show what your existing recording contains (pages, JS/CSS bundles, API/JSON, fonts, images) + whether it looks complete; also writes REPORT.html")
+    ap.add_argument("--no-dom", action="store_true",
+                    help="record only the files the browser loads (JS/CSS/fonts/images/API JSON), not the rendered HTML of pages you open")
     ap.add_argument("--check-login", action="store_true", help="only check token.json (file found? how many streak cookies? expired? auth token?) and exit -- prints NO secret values")
     args = ap.parse_args(argv)
     if args.start_url:
         args.start = args.start_url
 
     token_path = resolve_token_path(args.token)
+    if args.report:
+        return report_output(Path(args.out))
     cookies = ds.load_cookies(args.cookies, None)
     auth_headers = {}
     if token_path and token_path.exists():

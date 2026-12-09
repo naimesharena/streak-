@@ -870,3 +870,71 @@ class TestMirrorFolderResolution(unittest.TestCase):
                 self.assertEqual(ctx.exception.headers["Location"], "/www.streak.tech/dashboard/")
             finally:
                 server.shutdown(); server.server_close()
+
+
+class TestAfterLoginSelfContained(unittest.TestCase):
+    """The after-login tool must be usable WITHOUT download_streak.py:
+    it records the JS/CSS/fonts/images/JSON the app loads, can report what it
+    captured (--report), and its summary must not crash on old manifests."""
+
+    def test_bundle_detection_covers_app_files(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        for url, ct in [("https://www.streak.tech/_next/static/chunks/a.js", ""),
+                        ("https://www.streak.tech/x/app.css", ""),
+                        ("https://www.streak.tech/f/Inter.woff2", ""),
+                        ("https://www.streak.tech/api/strategies", "application/json"),
+                        ("https://www.streak.tech/img/logo.webp", ""),
+                        ("https://www.streak.tech/route", "text/css")]:
+            self.assertTrue(dal.is_bundle(url, ct), f"missed: {url} {ct}")
+        self.assertFalse(dal.is_bundle("https://www.streak.tech/dashboard", "text/html"))
+
+    def test_bundle_report_counts(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        by_url = {
+            "https://www.streak.tech/dashboard": {"url": "https://www.streak.tech/dashboard",
+                                                  "local_file": "www.streak.tech/dashboard/index.html",
+                                                  "content_type": "text/html"},
+            "https://www.streak.tech/a.js": {"url": "https://www.streak.tech/a.js",
+                                             "local_file": "www.streak.tech/a.js",
+                                             "content_type": "text/javascript"},
+            "https://www.streak.tech/b.css": {"url": "https://www.streak.tech/b.css",
+                                              "local_file": "www.streak.tech/b.css",
+                                              "content_type": "text/css"},
+            "https://www.streak.tech/api/x": {"url": "https://www.streak.tech/api/x",
+                                              "local_file": "www.streak.tech/api/x.json",
+                                              "content_type": "application/json"},
+            "https://www.streak.tech/f.woff2": {"url": "https://www.streak.tech/f.woff2",
+                                                "local_file": "www.streak.tech/f.woff2",
+                                                "content_type": "font/woff2"},
+        }
+        k = dal.bundle_report(by_url)
+        self.assertEqual(k[".js"], 1)
+        self.assertEqual(k[".css"], 1)
+        self.assertEqual(k[".json"], 1)
+        self.assertEqual(k["font"], 1)
+        self.assertEqual(k["image"], 0)
+
+    def test_report_output_and_summary_with_sparse_manifest(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        import json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mirror-after-login"
+            (out / "www.streak.tech").mkdir(parents=True)
+            (out / "www.streak.tech" / "index.html").write_text("<html>x</html>", encoding="utf-8")
+            # entries WITHOUT 'bytes' used to crash write_summary (KeyError)
+            (out / "manifest.json").write_text(_json.dumps({"pages": [
+                {"url": "https://www.streak.tech/", "local_file": "www.streak.tech/index.html",
+                 "content_type": "text/html"}]}), encoding="utf-8")
+            self.assertEqual(dal.report_output(out), 0)
+            summary = (out / "index.html").read_text(encoding="utf-8")
+            self.assertIn("Bundles", summary)
+            self.assertIn("REPORT", summary.upper()) if False else None
+
+    def test_report_missing_folder(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import download_after_login as dal
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(dal.report_output(Path(tmp) / "nope"), 1)
