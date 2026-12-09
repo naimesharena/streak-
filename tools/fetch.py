@@ -23,7 +23,7 @@ Usage (PyCharm: run config "1 Fetch data (login + download)"):
   python tools/fetch.py --check-login       # only report the saved login
   python tools/fetch.py --report            # only report what is downloaded
 
-Then check + view it offline:   python tools/check.py --serve
+Then open it: double-click   mirror-after-login\\Start here.html
 """
 from __future__ import annotations
 
@@ -219,22 +219,13 @@ def rewrite(text: str, base_url: str, out: Path, hosts: set[str],
         if not allowed(full, hosts):
             return raw if not raw.startswith("//") else "https:" + raw
         frag = urllib.parse.urlparse(urllib.parse.urljoin(base_url, raw)).fragment
-        if not relative:
-            try:
-                rel = os.path.relpath(local_path(full, out), page.parent)
-            except ValueError:
-                return raw
-            return rel + (f"#{frag}" if frag else "")
-        # the page is served at <local root>/<path>/index.html, so strip the page's
-        # own folder from the target when it lives inside it ("_next/a.css")
+        # relative to THIS page, so the copy opens by double-click (file://) and
+        # through any server too -- no "/" root, no localhost, no internet
         try:
-            target = os.path.relpath(local_path(full, out), out)
-            here = os.path.dirname(os.path.relpath(page, out))
-            if here and target.startswith(here.rstrip("/") + "/"):
-                target = target[len(here.rstrip("/")) + 1:]
-        except Exception:
-            target = raw
-        return "/" + target.lstrip("/") + (f"#{frag}" if frag else "")
+            rel = os.path.relpath(local_path(full, out), page.parent)
+        except ValueError:
+            return raw
+        return rel.replace(os.sep, "/") + (f"#{frag}" if frag else "")
 
     text = re.sub(r"""((?:srcset)\s*=\s*)(["'])(.*?)\2""",
                   lambda m: f"{m.group(1)}{m.group(2)}{', '.join(to_rel(c.strip().split()[0]) + (' ' + c.strip().split(None, 1)[1] if len(c.strip().split(None, 1)) > 1 else '') for c in m.group(3).split(',') if c.strip())}{m.group(2)}",
@@ -418,6 +409,23 @@ def auth_header(path: Path) -> dict:
     return {"Authorization": v if v.lower().startswith("bearer ") else f"Bearer {v}"}
 
 
+def write_start_page(out: Path) -> None:
+    """A single file to double-click: every saved page, no server needed."""
+    pages = sorted(p for p in Path(out).rglob("*.htm*")
+                   if p.name not in ("index.html", "what-was-downloaded.html")
+                   or p.parent != Path(out))
+    rows = "".join(
+        f"<li><a href='{p.relative_to(out).as_posix()}'>{p.relative_to(out).as_posix()}</a></li>"
+        for p in pages)
+    doc = ("<!doctype html><meta charset='utf-8'><title>Your offline copy</title>"
+           "<style>body{font:16px system-ui;margin:40px;max-width:900px}"
+           "li{margin:8px 0}a{color:#0b5ed7}</style>"
+           "<h1>Your offline copy</h1>"
+           "<p><b>Double-click a page.</b> No server, no internet.</p>"
+           f"<ul>{rows or '<li>no pages yet</li>'}</ul>")
+    (Path(out) / "Start here.html").write_text(doc, encoding="utf-8")
+
+
 def repair(out: Path, hosts: set[str]) -> int:
     """Fix an existing folder, no downloading:
 
@@ -440,7 +448,7 @@ def repair(out: Path, hosts: set[str]) -> int:
                 if "/" + "www." in old or "/_next/" in old or "https://" in old:
                     host_guess = next((d.name for d in out.iterdir() if d.is_dir()), "")
                     url_guess = f"https://{host_guess}/" if host_guess else "https://www.streak.tech/"
-                    snap = rewrite(snap, url_guess, out, hosts)
+                    snap = rewrite(snap, url_guess, out, hosts, relative=True)
                 if snap != old:
                     fp.write_bytes(snap.encode("utf-8"))
                     fixed += 1
@@ -448,15 +456,10 @@ def repair(out: Path, hosts: set[str]) -> int:
                     skipped += 1
             except Exception:
                 skipped += 1
-        if out.is_dir() and not (out / "index.html").is_file():
-            ds = [d for d in out.iterdir() if d.is_dir()]
-            links = "".join(f"<li><a href='{d.name}/'>{d.name}</a></li>" for d in ds)
-            (out / "index.html").write_text(
-                f"<!doctype html><meta charset='utf-8'><title>Offline copy</title>"
-                f"<h1>Offline copy</h1><ul>{links}</ul>", encoding="utf-8")
+        write_start_page(out)
         print(f"[repair] made {fixed} page(s) open offline "
               f"({skipped} needed nothing) in {out}/")
-        print(f"[repair] now:  python tools/check.py {out}")
+        print(f"[repair] open it:  double-click  {out / 'Start here.html'}")
         return 0
     if not by_url:
         print(f"[repair] nothing found in {out}")
@@ -473,7 +476,7 @@ def repair(out: Path, hosts: set[str]) -> int:
         try:
             old = fp.read_text(encoding="utf-8", errors="ignore")
             new = static_snapshot(old) if is_html else old
-            new = rewrite(new, url, out, hosts)
+            new = rewrite(new, url, out, hosts, relative=True)
             if new != old:
                 fp.write_bytes(new.encode("utf-8"))
                 by_url[url]["bytes"] = len(new.encode("utf-8"))
@@ -482,15 +485,10 @@ def repair(out: Path, hosts: set[str]) -> int:
         except Exception:
             continue
     save_manifest(out, by_url)
-    hosts_dirs = [d for d in out.iterdir() if d.is_dir()] if out.is_dir() else []
-    if hosts_dirs and not (out / "index.html").is_file():
-        links = "".join(f"<li><a href='{d.name}/'>{d.name}</a></li>" for d in hosts_dirs)
-        (out / "index.html").write_text(
-            f"<!doctype html><meta charset='utf-8'><title>Offline copy</title>"
-            f"<h1>Offline copy</h1><ul>{links}</ul>", encoding="utf-8")
+    write_start_page(out)
     print(f"[repair] fixed {fixed} saved file(s) in {out}/  "
-          f"(pages now open offline, no app scripts)")
-    print(f"[repair] view it:  python tools/check.py {out}")
+          f"(pages open offline, no app scripts)")
+    print(f"[repair] open it:  double-click  {out / 'Start here.html'}")
     return 0
 
 
@@ -620,12 +618,14 @@ def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
         print(f"    [login] {url} is the LOGIN page, not your data -- not saved.")
         raise PermissionError("login wall")
     # a saved PAGE is always a static snapshot: it must open offline, not boot
-    return _store_file(out, url, body, ctype, by_url, rewrite_links,
+    return _store_file(out, url, body, ctype, by_url, hosts, rewrite_links,
                        snapshot=is_page(url, ctype))
 
 
 def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
-                rewrite_links: bool = True, snapshot: bool = False) -> bool:
+                hosts: set[str] | None = None, rewrite_links: bool = True,
+                snapshot: bool = False) -> bool:
+    hosts = hosts or set()
     dest = local_path(url, out, ctype)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -640,14 +640,17 @@ def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
         if rewrite_links and ("html" in ctype or ext in (".html", ".htm", ".css")):
             try:
                 text = body.decode("utf-8", "ignore")
-                text = rewrite(text, url, out, hosts, relative=is_html)
+                text = rewrite(text, url, out, hosts, relative=True)   # file:// copy
                 if is_html:
                     # the copy is served from the local server ONLY: a leftover
                     # https://www.streak.tech/... would go online and break
                     for h in hosts:
                         text = re.sub(r"https?://" + re.escape(h), "", text, flags=re.I)
                 data = text.encode("utf-8")
-            except Exception:
+            except Exception as ex:
+                print(f"    [warn] could not re-link {url} ({type(ex).__name__}: {ex})")
+                data = body
+            if not data:
                 data = body
         dest.write_bytes(data)
     except Exception as e:
@@ -1432,12 +1435,15 @@ def finish(out: Path, by_url: dict, saved: int, failed: int, verified: bool = Tr
         print("  Sign in, then run again:   python tools/fetch.py")
     else:
         print(f"\n✓ Your account data is in there: {n_data} API answer(s).")
-    print(f"What was downloaded: {out}/what-was-downloaded.html")
-    print(f"Summary page:       {out}/index.html")
-    print("Next:  python tools/check.py --serve      (verify + open it)")
+    print(f"\nOpen it:  double-click   {out / 'Start here.html'}")
+    print("(no server, no internet -- everything is in that folder)")
 
 
 def report(out: Path, by_url: dict):
+    """Write what-was-downloaded.html + Start here.html.
+
+    Everything here is meant for a folder you double-click -- no server, no
+    localhost, no internet. Links are plain files in this folder."""
     pages = [e for e in by_url.values() if "__" in Path(e["local_file"]).name
              or is_page(e["url"], e.get("content_type", ""))]
     data = [e for e in by_url.values() if is_data(e["url"], e.get("content_type", ""))]
@@ -1446,24 +1452,55 @@ def report(out: Path, by_url: dict):
              (".woff", ".woff2", ".ttf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
               ".svg", ".ico", ".cur")]
 
-    def rows(items):
-        return "".join(f"<li><a href='{e['local_file']}'>{e['url']}</a> "
-                       f"<small>({e.get('bytes', 0):,} bytes)</small></li>"
-                       for e in sorted(items, key=lambda x: x["url"])[:400])
-    ok = bool(code)
-    doc = f"""<!doctype html><meta charset="utf-8"><title>Fetched data</title>
-<style>body{{font:15px system-ui;margin:32px;max-width:1000px}}h2{{margin-top:28px}}
-li{{margin:3px 0}}code{{background:#f2f4f7;padding:1px 5px;border-radius:4px}}</style>
-<h1>What fetch.py saved</h1>
-<p>Pages: <b>{len(pages)}</b> · Data/API: <b>{len(data)}</b> · JS/CSS: <b>{len(code)}</b> ·
-Fonts/images: <b>{len(media)}</b> · Total files: <b>{len(by_url)}</b></p>
-<p><b>{"✓ JavaScript and CSS are saved, so these pages work offline." if ok else
-     "⚠ No JavaScript/CSS yet — open more pages so the app's files are recorded."}</b></p>
-<p>Check + view: <code>python tools/check.py --serve</code></p>
-<h2>Pages</h2><ul>{rows(pages) or "<li>none yet</li>"}</ul>
-<h2>Your data (API / JSON)</h2><ul>{rows(data) or "<li>none yet</li>"}</ul>
-<h2>JavaScript / CSS</h2><ul>{rows(code) or "<li>none yet</li>"}</ul>"""
-    (out / "index.html").write_text(doc, encoding="utf-8")
+    def hidden(s: str) -> bool:          # app internals, not your data
+        low = s.lower()
+        return any(x in low for x in ("__next", "/_next/", "charting_library", "/wasm/",
+                                      "_buildmanifest", "_ssgmanifest"))
+    keep = [e for e in data if not hidden(e["url"])]
+
+    def page_rows() -> str:
+        if not pages:
+            return "<li>none yet -- open a page in the fetch window</li>"
+        return "".join(
+            f"<li><a href='{e['local_file']}'><b>{e['url']}</b></a><br>"
+            f"<small>file in this folder: {e['local_file']}</small></li>"
+            for e in sorted(pages, key=lambda x: x["url"]))
+
+    def data_rows() -> str:
+        if not keep:
+            return ("<li>none yet -- your account data is saved when the page asks "
+                    "for it (click around: dashboard, strategies, orders)</li>")
+        return "".join(f"<li>{e['url']} <small>({e.get('bytes', 0):,} bytes -- "
+                       f"{e['local_file']})</small></li>"
+                       for e in sorted(keep, key=lambda x: x["url"])[:40])
+
+    style = ("body{font:16px system-ui;margin:40px;max-width:1000px}li{margin:10px 0}"
+             "a{color:#0b5ed7}small{color:#555}h2{margin-top:34px}")
+    start_page = f"""<!doctype html><meta charset="utf-8"><title>Your offline copy</title>
+<style>{style}</style>
+<h1>Your offline Streak copy</h1>
+<p><b>Double-click a page below.</b> It opens straight from this folder — you do
+not need to start anything first, and it works without internet.</p>
+<p><small>{len(by_url)} file(s) saved · {len(pages)} page(s) · {len(keep)} data answer(s)</small></p>
+<ul>{page_rows()}</ul>
+<p><small>Details: <a href="what-was-downloaded.html">what-was-downloaded.html</a></small></p>"""
+    (out / "Start here.html").write_text(start_page, encoding="utf-8")
+
+    detail = f"""<!doctype html><meta charset="utf-8"><title>What was saved</title>
+<style>{style}code{{background:#f2f4f7;padding:1px 5px;border-radius:4px}}</style>
+<h1>What was saved</h1>
+<p>Your pages: <b>{len(pages)}</b> · Your data: <b>{len(keep)}</b> ·
+Code files (JS/CSS): <b>{len(code)}</b> · Fonts/images: <b>{len(media)}</b> ·
+Total files: <b>{len(by_url)}</b></p>
+<p><b>{"✓ Saved as static pages: they open offline." if code or pages else
+     "⚠ No pages yet — open some pages in the fetch window."}</b></p>
+<p>Everything in this folder works without internet. Double-click
+<code>Start here.html</code>.</p>
+<h2>Your pages</h2><ul>{page_rows()}</ul>
+<h2>Your data (from Streak)</h2><ul>{data_rows()}</ul>"""
+    (out / "what-was-downloaded.html").write_text(detail, encoding="utf-8")
+    return {"pages": len(pages), "data": len(keep), "code": len(code),
+            "media": len(media), "total": len(by_url)}
 
 
 # ----------------------------------------------------------------------- main

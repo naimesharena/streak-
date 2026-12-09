@@ -130,3 +130,17 @@ Already have the folder? Re-run it once, it is safe to repeat:
 ```
 python tools\fetch.py --repair
 ```
+
+### Truly offline: double-click, no server
+
+The copy is designed to be used **without starting anything**:
+
+* open the download folder → double-click **`Start here.html`**
+* click any page there — it opens straight from the file
+* no `localhost`, no PyCharm, no internet
+
+Already have an old folder? One command makes it double-clickable:
+
+```
+python tools\fetch.py --repair
+```
