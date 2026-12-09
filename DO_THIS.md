@@ -76,3 +76,11 @@ python tools\check.py
 | `Playwright is not installed` | `pip install playwright` then `playwright install chromium` |
 | `you are NOT signed in` | Run again, finish the Kite login |
 | `0 page(s)` recorded | You closed the window too soon. Run again, click some pages first |
+
+### If you see a red traceback in PyCharm
+
+Only one thing to check: the `[serve] serving folder:` line must point at
+`...\streak-9-12-26\mirror-after-login`, **not** `...\tools\mirror-after-login`.
+Both scripts now always use your project folder, whatever folder PyCharm starts
+them from. A browser that reloads while a page is loading no longer prints
+anything.

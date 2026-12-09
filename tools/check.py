@@ -30,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = "mirror-after-login"
+ROOT = Path(__file__).resolve().parent.parent   # the project folder, not tools/
 
 _ATTR = re.compile(r"""(?:href|src|action|poster|data-url|data-href|data-src)\s*=\s*["']([^"']*)["']""", re.I)
 _SRCSET = re.compile(r"""srcset\s*=\s*(?:["']([^"']*)["']|([^\s>]+))""", re.I)
@@ -246,6 +247,25 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(directory), **kw)
 
+        # ---- a browser that reloads or closes the tab mid-download is NORMAL.
+        # Windows raises ConnectionAbortedError (WinError 10053) then, and the
+        # stdlib server printed a scary traceback for it. Never again.
+        def write(self, data):
+            try:
+                return self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+                return 0
+            except OSError:                     # socket already closed
+                self.close_connection = True
+                return 0
+
+        def copyfile(self, source, outputfile):
+            try:
+                return super().copyfile(source, outputfile)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                self.close_connection = True
+
         def ctype_for(self, name: str) -> str:
             import mimetypes
             ct = mimetypes.guess_type(name)[0]
@@ -266,7 +286,7 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if self.command != "HEAD":
-                self.wfile.write(data)
+                self.write(data)
 
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
@@ -337,15 +357,33 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            self.write(data)
+
+        def handle_one_request(self):
+            try:
+                return super().handle_one_request()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                self.close_connection = True
 
         def log_message(self, *a):
             pass
 
-    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    class Server(ThreadingHTTPServer):
+        # never let one dropped browser connection print a traceback
+        def handle_error(self, request, client_address):
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (BrokenPipeError, ConnectionResetError,
+                                ConnectionAbortedError, OSError)):
+                return
+            super().handle_error(request, client_address)
+
+    srv = Server(("0.0.0.0", port), Handler)
     url = f"http://localhost:{port}/"
     print(f"\n[serve] your offline site: {url}")
-    print(f"[serve] serving folder: {directory}")
+    n_pages = sum(1 for _ in directory.rglob("*.htm*"))
+    print(f"[serve] serving folder: {directory}  ({n_pages} page(s))")
+    if n_pages == 0:
+        print("[serve] NOTE: this folder has no pages yet -- run fetch.py first.")
     print("[serve] press Ctrl+C in PyCharm to stop")
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
@@ -374,11 +412,19 @@ def main(argv=None) -> int:
 
     folder = Path(args.folder) if args.folder else None
     if folder is None:
+        # look in the PROJECT folder (where fetch.py saves), never next to this
+        # file -- otherwise it served tools/mirror-after-login, a folder that
+        # does not exist, and every click raised a ConnectionAbortedError
         for name in (DEFAULT_OUT, "mirror", "archive"):
-            if Path(name).is_dir() and any(Path(name).rglob("*.htm*")):
-                folder = Path(name)
+            here = ROOT / name
+            beside = Path(name)
+            for cand in (here, beside):
+                if cand.is_dir() and any(cand.rglob("*.htm*")):
+                    folder = cand
+                    break
+            if folder:
                 break
-        folder = folder or Path(DEFAULT_OUT)
+        folder = folder or (ROOT / DEFAULT_OUT)
     if not folder.is_dir():
         print(f"✗ folder not found: {folder}")
         print("  Download first:   python tools/fetch.py")

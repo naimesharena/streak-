@@ -44,6 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SITE = "https://www.streak.tech"
 START = SITE + "/dashboard"
 OUT = "mirror-after-login"
+ROOT = Path(__file__).resolve().parent.parent   # the project folder, not tools/
 
 # Pages worth grabbing automatically (the app's own menus). Cheap and safe:
 # we only NAVIGATE to them -- nothing is ever clicked, so no order is placed.
@@ -1319,7 +1320,8 @@ Fonts/images: <b>{len(media)}</b> · Total files: <b>{len(by_url)}</b></p>
 def main(argv=None) -> int:
     utf8()
     ap = argparse.ArgumentParser(description="Fetch your streak.tech data (login handled automatically).")
-    ap.add_argument("--out", default=OUT, help=f"folder to save into (default {OUT})")
+    ap.add_argument("--out", default=OUT,
+                    help=f"folder to save into (default <project>/{OUT})")
     ap.add_argument("--token", default="token.json", help="saved login file (default token.json)")
     ap.add_argument("--start", default=START, help=f"first page (default {START})")
     ap.add_argument("--page", action="append", default=[], dest="extra_pages",
@@ -1356,6 +1358,10 @@ def main(argv=None) -> int:
                     help="also fetch this host, e.g. beta.streak.tech (repeatable)")
     args = ap.parse_args(argv)
 
+    # "mirror-after-login" must mean <project>/mirror-after-login, whatever
+    # folder PyCharm runs us from (it uses tools/).
+    if not Path(args.out).is_absolute():
+        args.out = str(ROOT / args.out)
     out = Path(args.out)
     token = resolve_token(args.token)
 
