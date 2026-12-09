@@ -6,7 +6,7 @@ data are gone.
 | File | What it does |
 |---|---|
 | `tools/fetch.py` | **Gets your data.** Checks your login → if it is missing/expired it opens a browser so you log in → **then the browser is yours: you open the pages you want, and every page + its JavaScript/CSS/data is recorded.** Press ENTER here when you are done. `--auto` lets the script click instead. |
-| `tools/check.py` | **Checks + shows it.** Proves every link works offline, then `--serve` starts the site and opens the browser. |
+| `tools/check.py` | **Shows it.** Opens your offline site in the browser. That's all it does. `--check` gives the optional link report. |
 | `archive/` | Ready-made copy of the public site (49 pages). Open `archive/index.html`. Needs nothing else. |
 
 Everything else is deleted.
@@ -36,9 +36,9 @@ Done. This run added 118 file(s). Total: 402 files (14 pages, 96 data/API, 74 JS
 
 If your login is still good it **skips** the login step and just fetches.
 
-### 2. `2 Check offline + open site`
+### 2. `2 View offline site`
 
-Press ▶ Run. It checks, then opens the site:
+Press ▶ Run. It opens the site:
 
 ```
 Checking mirror-after-login  (14 page(s), 402 recorded file(s)) ...
@@ -72,7 +72,7 @@ Useful extras:
 | `python tools\fetch.py --report` | Just tell me what is already downloaded |
 | `python tools\fetch.py --static` | No browser (uses cookies + token only) |
 | `python tools\fetch.py --repair` | Fix the folder you already have (no download) |
-| `python tools\check.py` | Check only, do not open the site |
+| `python tools\check.py --check` | Optional: report missing files instead of opening |
 | `python tools\check.py --port 8080` | Port 8000 is busy |
 
 ---

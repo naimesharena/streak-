@@ -234,7 +234,11 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
         real_ext(f.name) in (".html", ".htm") for f in d.rglob("*") if f.is_file())] if root.is_dir() else []
     main_host = next((h for h in hosts if h.lower() in ("www.streak.tech", "streak.tech")),
                      hosts[0] if hosts else None)
-    directory = (root / main_host).resolve() if main_host else root
+    # `/` must show a real start page: the copy's own index.html if it has one,
+    # otherwise the main site's home page. Sub-folders like /www.streak.tech/...
+    # must still open, so never move `directory` away from the folder root.
+    root_index = (root / "index.html").is_file()
+    directory = root
     sib = {h: (root / h).resolve() for h in hosts if h != main_host}
     extra_dirs = [(e / main_host) for e in extras if (e / main_host).is_dir()] if main_host else list(extras)
 
@@ -249,6 +253,12 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
                 ct = mimetypes.guess_type(name.split("__", 1)[0])[0] or "text/html"
             return ct or "application/octet-stream"
 
+        def redirect(self, target: str):
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def send_file(self, fp: Path):
             data = fp.read_bytes()
             self.send_response(200)
@@ -262,6 +272,10 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
             parsed = urllib.parse.urlparse(self.path)
             rel = urllib.parse.unquote(parsed.path).lstrip("/")
             q = parsed.query
+            if rel == "" and not root_index and main_host:
+                # A real redirect (not a copy of the HTML) so that "/_next/..." on
+                # that page still resolves against the site folder.
+                return self.redirect("/" + main_host + "/")
             # another host's path (/beta.streak.tech/...)
             head = rel.split("/", 1)[0]
             if head in sib:
@@ -278,6 +292,11 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
                 if "__" in fs.name:
                     return self.send_file(fs)
                 return super().do_GET()
+            if main_host:              # "/_next/..." -> "<site>/_next/..."
+                site = directory / main_host
+                for cand in ((site / rel), (site / rel / "index.html")):
+                    if cand.is_file():
+                        return self.send_file(cand)
             for ed in extra_dirs:      # shared CSS/JS/images from the other folder
                 for cand in ((ed / rel), (ed / rel / "index.html")):
                     if cand.is_file():
@@ -297,9 +316,22 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
             self.send_error(404, "not in your offline copy -- open / to see what is there")
 
         def listing(self, folder: Path):
-            items = "".join(f'<li><a href="{f.name}{"/" if f.is_dir() else ""}">{f.name}</a></li>'
-                            for f in sorted(folder.iterdir()))
-            html = f"<!doctype html><meta charset='utf-8'><title>Offline copy</title><h2>{folder.name}</h2><ul>{items}</ul>"
+            # a friendly "open your site" page instead of a bare file list
+            sites = [(h, directory / h) for h in hosts]
+            links = []
+            for name, base in sites:
+                n = sum(1 for _ in base.rglob("*.htm*"))
+                links.append(f"<li><a href='/{name}/'><b>{name}</b></a> — {n} page(s)</li>")
+            if not links:
+                links = [f"<li><a href='{f.name}/'>{f.name}</a></li>"
+                         for f in sorted(folder.iterdir()) if f.is_dir()]
+            html = ("<!doctype html><meta charset='utf-8'><title>Your offline copy</title>"
+                    "<style>body{font:16px system-ui;margin:40px;max-width:760px}"
+                    "li{margin:10px 0}a{color:#0b5ed7;text-decoration:none}"
+                    ".hint{color:#666;font-size:14px}</style>"
+                    "<h1>Your offline site</h1><ul>" + "".join(links) + "</ul>"
+                    "<p class='hint'>Everything here is on your disk. The browser address is "
+                    "just <code>localhost</code> — no internet is used.</p>")
             data = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -324,16 +356,20 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
 
 
 def main(argv=None) -> int:
+    """Default: just open your offline copy. No report, no waiting.
+    Add --check if you ever want the link report."""
     utf8()
-    ap = argparse.ArgumentParser(description="Check your offline copy works, then optionally serve it.")
+    ap = argparse.ArgumentParser(
+        description="Open your offline copy. (python tools/check.py --check for the report)")
     ap.add_argument("folder", nargs="?", default=None,
-                    help=f"folder to check (default: {DEFAULT_OUT}, or the one that exists)")
-    ap.add_argument("--serve", action="store_true", help="after checking, serve it and open a browser")
+                    help=f"folder to open (default: {DEFAULT_OUT}, or whichever exists)")
+    ap.add_argument("--check", action="store_true",
+                    help="only report missing links, do not open the browser")
+    ap.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)  # old habit, still works
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    ap.add_argument("--no-browser", action="store_true", help="do not open a browser")
     ap.add_argument("--also", action="append", default=[], metavar="FOLDER",
-                    help="also use files from this folder (default: the companion mirror folder)")
-    ap.add_argument("--fix-hint", action="store_true", help=argparse.SUPPRESS)
+                    help="also use files from this folder")
     args = ap.parse_args(argv)
 
     folder = Path(args.folder) if args.folder else None
@@ -348,16 +384,19 @@ def main(argv=None) -> int:
         print("  Download first:   python tools/fetch.py")
         return 1
 
-    c = counts(folder)
-    print(f"Checking {folder}  ({c['pages']} page(s), {c['files']} recorded file(s)) ...")
-    problems, pending = problems_in(folder)
-    if pending:
-        print(f"• {len(pending)} help screenshot(s) not downloaded yet "
-              f"-- they are optional; get them with:  python tools/fetch.py --archive")
-    if problems:
+    # ---- only the report, if asked
+    if args.check:
+        c = counts(folder)
+        print(f"Checking {folder}  ({c['pages']} page(s), {c['files']} recorded file(s)) ...")
+        problems, pending = problems_in(folder)
+        if pending:
+            print(f"• {len(pending)} help screenshot(s) not downloaded yet "
+                  f"-- optional:  python tools/fetch.py --archive")
+        if not problems:
+            print(f"✓ OK — every link in {folder} works offline. ({c['pages']} pages)")
+            return 0
         missing = [p for p in problems if "BROKEN" in p or "missing file" in p]
         online = [p for p in problems if "points online" in p]
-        # group identical causes so you see 5 lines, not 120
         def cause(line):
             return line.split("BROKEN link: ")[-1].split("points online: ")[-1]
         groups: dict[str, list[str]] = {}
@@ -377,22 +416,13 @@ def main(argv=None) -> int:
         if missing and len(trivial) == len(missing):
             print("Only icons/fonts are missing -- harmless, the pages work.")
         elif missing:
-            print("Fix: run the fetch again and open the missing pages yourself:")
-            print("     python tools/fetch.py")
+            print("Fix: run fetch.py and open those pages yourself.")
         if online:
-            print("Fix: python tools/fetch.py   (rewrites links so they work offline)")
-        if args.serve:
-            print("\nServing anyway -- pages work, a missing image just shows blank.")
-            serve(folder, args.port, not args.no_browser, args.also)
-        else:
-            print("You can still look at it:   python tools/check.py --serve")
+            print("Fix: python tools/fetch.py --repair")
         return 1
 
-    print(f"✓ OK — every link in {folder} works offline. ({c['pages']} pages)")
-    if args.serve:
-        serve(folder, args.port, not args.no_browser, args.also)
-    else:
-        print("Open it:   python tools/check.py --serve")
+    # ---- default: open it
+    serve(folder, args.port, not args.no_browser, args.also)
     return 0
 
 
