@@ -118,3 +118,15 @@ python tools\fetch.py --repair
 ```
 
 Then `python tools\check.py`. It prints how many pages it fixed.
+
+### A notice ("Accept") covers the page and won't close
+
+That panel is closed by JavaScript, which the offline copy doesn't run. Snapshots
+now hide such panels with CSS only: dialogs, modals, backdrops — anything marked
+`role="dialog"` / `aria-modal` / `MuiModal`. The page underneath shows normally.
+
+Already have the folder? Re-run it once, it is safe to repeat:
+
+```
+python tools\fetch.py --repair
+```

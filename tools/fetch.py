@@ -175,13 +175,25 @@ def static_snapshot(html: str) -> str:
     are, get no answer and blank the page -- that is the 'Invalid Login' screen.
     Without the scripts the page simply stays as you saw it."""
     s = html or ""
+    # drop a style block from an earlier run so it never piles up
+    s = re.sub(r"<style\s+id=['\"]offline-copy['\"]>.*?</style>", "", s, flags=re.I | re.S)
     # the app itself (Next.js bundles, page chunks, inline boot code)
     s = re.sub(r"<script\b[^>]*>.*?</script>", "", s, flags=re.I | re.S)
     s = re.sub(r"<script\b[^>]*/?>", "", s, flags=re.I)
     # preloads would still fetch JS/CSS and warn in the console
     s = re.sub(r"""<link\b[^>]*\brel\s*=\s*['"]?(?:preload|prefetch|modulepreload)['"]?[^>]*>""",
                "", s, flags=re.I)
-    # keep only what a static picture needs
+    # ---- panels that need JavaScript to close ("Accept", "I agree", cookie bars)
+    # would cover the page forever. Without a script they cannot be clicked, so
+    # hide anything that looks like one. CSS only -- no JavaScript at all.
+    hid = ("[role='dialog']", "[role=dialog]", ".modal", ".MuiModal-root",
+           ".MuiDialog-root", ".MuiBackdrop-root", "[class*='fixed'][class*='inset-0']",
+           ".modal-backdrop", "[aria-modal='true']", "[aria-modal=true]")
+    s = s.rstrip() + (
+        "\n<style id='offline-copy'>\n"
+        "/* offline copy: panels that only a script could close */\n"
+        + ",\n".join(hid) + "{display:none !important}\n"
+        "</style>\n")
     return s
 
 
