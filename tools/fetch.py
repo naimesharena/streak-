@@ -669,24 +669,34 @@ def sweep_api(out: Path, base: str, cookies: dict, headers: dict, by_url: dict,
     return got
 
 
-# ----------------------------------------------------------------- 3) manual
+# ------------------------------------------------------------- 3) manual (default)
+verified_state = {"ok": False}
+
+
 def run_manual(args, token: Path, hosts: set[str]) -> int:
+    """YOU drive the browser. Every page you open is saved, plus every file and
+    API answer it loads. Nothing is clicked for you."""
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
-        print("[manual] Playwright not installed: pip install playwright && playwright install chromium")
+        print("[manual] Playwright is not installed. In PyCharm's Terminal run:")
+        print("         pip install playwright")
+        print("         playwright install chromium")
         return 2
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     by_url = load_manifest(out) if args.resume else {}
     state = storage_state(token)
+    print("=" * 70)
+    print("MANUAL FETCH -- you click, it records.")
+    print("  1. A browser window opens on your dashboard.")
+    print("  2. Click/open EVERY page you want (menus, strategies, scanners...).")
+    print("  3. Come back to this PyCharm window and press ENTER to finish.")
+    print("It never clicks anything for you. Ctrl+C also finishes.")
+    print("=" * 70)
     seen_resp: list = []
-    done: set[str] = set()
-    print("=" * 68)
-    print("MANUAL: click/open whatever YOU want in the browser window.")
-    print("Only those pages + their data are recorded. Nothing is auto-clicked.")
-    print("Press ENTER here when you are finished.")
-    print("=" * 68)
+    saved, skipped = 0, 0
+    visited: set[str] = set()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
         ctx = browser.new_context(storage_state=state) if state else browser.new_context()
@@ -696,64 +706,108 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
             page.goto(args.start, wait_until="domcontentloaded", timeout=60000)
         except Exception:
             pass
-        import threading
-        stop = threading.Event()
-        threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start()
-        idx, last_url, saved = 0, "", 0
-        while not stop.is_set():
+
+        stopped = {"done": False}
+        try:
+            import threading
+            threading.Thread(target=lambda: (sys.stdin.readline(), stopped.__setitem__("done", True)),
+                             daemon=True).start()
+        except Exception:
+            pass
+
+        while not stopped["done"]:
+            # 1) the page you are looking at
             try:
                 cur = page.url
             except Exception:
                 break
-            if cur and is_page(cur, "text/html") and cur != last_url:
+            if cur and is_page(cur, "text/html") and cur not in visited:
                 try:
                     html = page.content()
-                    if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
+                    if is_login_wall(cur, html.encode("utf-8", "ignore"), "text/html"):
+                        print(f"[manual] {cur} -> login page (not saved)")
+                    elif store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
+                        visited.add(cur)
                         saved += 1
-                        print(f"[manual] page: {cur}")
-                    if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts):
-                        last_url = cur
+                        print(f"[manual] PAGE  {cur}")
+                        mark_verified(token)
+                        if not verified_state["ok"] and any(m in html.lower() for m in ACCOUNT_MARKERS):
+                            verified_state["ok"] = True
                 except Exception:
                     pass
-            while idx < len(seen_resp):
-                r = seen_resp[idx]
-                idx += 1
+
+            # 2) everything that page asked for (JS, CSS, images, API answers)
+            while seen_resp:
+                r = seen_resp.pop(0)
                 try:
                     if r.status != 200:
                         continue
                     ctype = (r.headers or {}).get("content-type", "")
+                    hostname = urllib.parse.urlparse(r.url).hostname or ""
+                    if any(s in hostname for s in SKIP_HOSTS):
+                        continue
                     suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
-                    if True:
-                        body = r.body()
-                        if store(out, r.url, body, ctype, by_url, hosts, args.rewrite):
-                            saved += 1
-                            print(f"    [data] {r.url}")
-                        if suffix in (".js", ".mjs", ".css"):
-                            # webpack chunk maps name files the page never requests itself
-                            for link in links_in(body.decode("utf-8", "ignore"), strict=True):
-                                n = normalise(link, r.url)
-                                if n and allowed(n, hosts) and n not in seen:
-                                    seen.add(n)
-                                    queue.append((n, depth + 1))
+                    if not (is_data(r.url, ctype) or suffix in ASSET_EXTS
+                            or "html" in ctype or suffix in ("", ".html")):
+                        continue
+                    body = r.body()
+                    already = r.url in by_url
+                    if is_page(r.url, ctype) and is_login_wall(r.url, body, ctype):
+                        continue
+                    if already and not is_data(r.url, ctype):
+                        continue          # same page/CSS/JS seen again: nothing to do
+                    if store(out, r.url, body, ctype, by_url, hosts, args.rewrite,
+                             guard=is_page(r.url, ctype)):
+                        saved += 1
+                        kind = "DATA " if is_data(r.url, ctype) else "file "
+                        print(f"          {kind}{r.url}")
+                    # webpack chunk maps name files the page never requests itself
+                    if suffix in (".js", ".mjs", ".css") or "json" in ctype:
+                        for link in links_in(body.decode("utf-8", "ignore"), strict=True):
+                            n = normalise(link, r.url)
+                            if n and allowed(n, hosts) and n not in by_url:
+                                fetch_one(out, n, ctx, by_url, hosts, args)
                 except Exception:
-                    continue
+                    skipped += 1
             try:
-                page.wait_for_timeout(600)
+                page.wait_for_timeout(500)
             except Exception:
                 break
+
+        print("\n[manual] finishing... (saving what you opened)")
         try:
-            local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
-            session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
-            save_login(ctx.cookies(), page.url, local, session)
-            print("[login] token.json refreshed")
+            ck = {c["name"]: c["value"] for c in ctx.cookies()}
+            if any("streak" in (c.get("domain") or "") for c in ctx.cookies()):
+                local = page.evaluate("() => Object.fromEntries(Object.entries(localStorage))") or {}
+                session = page.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") or {}
+                save_login(ctx.cookies(), page.url, local, session)
+                print("[login] token.json updated")
         except Exception:
             pass
         try:
             browser.close()
         except Exception:
             pass
-    finish(out, by_url, saved, 0)
+    finish(out, by_url, saved, skipped, verified=verified_state["ok"])
     return 0
+
+
+def fetch_one(out: Path, url: str, ctx, by_url: dict, hosts: set[str], args) -> bool:
+    """Get one file the page never requested itself (webpack chunk names)."""
+    if url in by_url:
+        return False
+    try:
+        r = ctx.request.get(url, timeout=int(args.timeout * 1000))
+        if not r.ok:
+            return False
+        ctype = r.headers.get("content-type", "")
+        body = r.body()
+        if store(out, url, body, ctype, by_url, hosts, args.rewrite, guard=False):
+            print(f"          file {url}")
+            return True
+    except Exception:
+        return False
+    return False
 
 
 # ------------------------------------------------------------------- 4) auto
@@ -966,7 +1020,7 @@ b{{font-size:1.1em}}</style>
     return len(set(api))
 
 
-def finish(out: Path, by_url: dict, saved: int, failed: int):
+def finish(out: Path, by_url: dict, saved: int, failed: int, verified: bool = True):
     save_manifest(out, by_url)
     report(out, by_url)
     pages = sum(1 for e in by_url.values()
@@ -975,10 +1029,13 @@ def finish(out: Path, by_url: dict, saved: int, failed: int):
     js = sum(1 for e in by_url.values() if Path(e["url"]).suffix.lower() in (".js", ".mjs", ".css"))
     total_now = sum(1 for e in by_url.values()
                     if e.get("local_file") and (out / e["local_file"]).exists())
-    print(f"\nDone. This run added {saved} file(s)" + (f", {failed} skipped/failed" if failed else "")
-          + f". Saved on disk: {total_now} files ({pages} pages, {data} data/API, {js} JS/CSS).")
+    print(f"\nDone. {total_now} file(s) on disk" + (f" ({failed} skipped)" if failed else "")
+          + f": {pages} pages, {data} data/API, {js} JS/CSS.")
     n_data = write_plan(out, by_url)
-    if n_data == 0 and len(by_url) > 5:
+    if not verified:
+        print("\n⚠ No signed-in page was recorded -- nothing here is your account data.")
+        print("  Run again and log in; then open a few pages yourself.")
+    elif n_data == 0 and len(by_url) > 5:
         print("\n⚠ NO account data (API answers) was saved -- you were probably not signed in.")
         print("  Sign in, then run again:   python tools/fetch.py")
     else:
@@ -1029,9 +1086,11 @@ def main(argv=None) -> int:
     ap.add_argument("--only-start", action="store_true",
                     help="only the dashboard + what it loads (do not visit the other known pages)")
     ap.add_argument("--all-pages", action="store_true",
-                    help="fetch every known dashboard page (default: the main ones)")
-    ap.add_argument("--manual", action="store_true", help="you click the pages yourself")
-    ap.add_argument("--auto", action="store_true", help="fetch automatically (default)")
+                    help="(with --auto) visit every known dashboard page; default: the main ones)")
+    ap.add_argument("--auto", action="store_true",
+                    help="let the script visit the pages itself (not the default)")
+    ap.add_argument("--manual", action="store_true",
+                    help="(default) you open the pages, it records them")
     ap.add_argument("--static", action="store_true", help="no browser: cookies+token only")
     ap.add_argument("--headless", action="store_true", help="auto mode without a visible window")
     ap.add_argument("--check-login", action="store_true", help="only report the saved login")
@@ -1105,7 +1164,7 @@ def main(argv=None) -> int:
 
     hosts = {"streak.tech", "streak.zerodha.com"} | {h.strip().lower() for h in args.extra_host if h.strip()}
     args.pages = [args.start] + [normalise(u, SITE) for u in args.extra_pages]
-    if not args.only_start:
+    if (args.auto or args.static) and not args.only_start:
         # add the known app pages on the SAME site you asked for (so a test/other
         # host is never mixed with streak.tech)
         base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(args.start)) if args.start else SITE
@@ -1115,10 +1174,10 @@ def main(argv=None) -> int:
     if args.static:
         print(f"[fetch] static mode (no browser) -> {out}/")
         rc = run_static(args, token, hosts)
-    elif args.manual:
-        rc = run_manual(args, token, hosts)
-    else:
+    elif args.auto:
         rc = run_auto(args, token, hosts)
+    else:                       # DEFAULT: you click, it records
+        rc = run_manual(args, token, hosts)
     archive_images_last(args)
     return rc
 

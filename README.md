@@ -5,7 +5,7 @@ data are gone.
 
 | File | What it does |
 |---|---|
-| `tools/fetch.py` | **Gets your data.** Checks your login → if it is missing/expired it opens a browser so you log in → then fetches the dashboard pages + their JavaScript/CSS/data → saves an updated `token.json`. Run it again any time; it only fetches what is new. |
+| `tools/fetch.py` | **Gets your data.** Checks your login → if it is missing/expired it opens a browser so you log in → **then the browser is yours: you open the pages you want, and every page + its JavaScript/CSS/data is recorded.** Press ENTER here when you are done. `--auto` lets the script click instead. |
 | `tools/check.py` | **Checks + shows it.** Proves every link works offline, then `--serve` starts the site and opens the browser. |
 | `archive/` | Ready-made copy of the public site (49 pages). Open `archive/index.html`. Needs nothing else. |
 
@@ -19,7 +19,11 @@ Two run configurations exist; use them in this order.
 
 ### 1. `1 Fetch data (login + download)`
 
-Press ▶ Run. It prints your login state first:
+Press ▶ Run. **A browser window opens — you drive it.** Log in if asked, then open
+every page you want. Come back to PyCharm and press **ENTER** when finished.
+Nothing is clicked for you.
+
+It prints your login state first:
 
 ```
 [login] token.json NOT found (looked in ...\token.json)
@@ -52,7 +56,7 @@ That is the whole workflow. Two clicks.
 ## Terminal, if you prefer typing
 
 ```bat
-python tools\fetch.py                :: everything: login + download
+python tools\fetch.py                :: login + you click the pages (default)
 python tools\check.py --serve        :: check, then open the site
 ```
 
@@ -61,7 +65,8 @@ Useful extras:
 | Command | When |
 |---|---|
 | `python tools\fetch.py --manual` | You want to click the pages yourself instead of automatic |
-| `python tools\fetch.py --only-start` | Only the dashboard + what it loads (small, quick) |
+| `python tools\fetch.py --auto` | Let the script visit all the known pages itself instead of you clicking |
+| `python tools\fetch.py --only-start` | With `--auto`: only the dashboard + what it loads |
 | `python tools\fetch.py --page /orders --page /positions` | Specific pages only |
 | `python tools\fetch.py --check-login` | Just tell me if the login still works |
 | `python tools\fetch.py --report` | Just tell me what is already downloaded |

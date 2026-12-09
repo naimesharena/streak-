@@ -4,34 +4,35 @@
 
 ## Click 1 — `1 Fetch data (login + download)` ▶
 
-- Login good? → it fetches straight away.
-- No login / expired? → a window opens, **you** sign in with Kite, it saves your login, then fetches.
-- **Sign in completely.** The window is only "done" when you land back on your own
-  dashboard showing your name/menu. It will not move on while you are on a Kite,
-  PIN, OTP or "Login with Kite" screen.
-- If it still says `you are NOT signed in`: it has now stopped and saved **nothing**
-  (instead of the public home page). Run it again and finish the Kite login.
-- It fetches the dashboard **and every known page** (orders, positions, holdings,
-  strategies, scanners, alerts…), plus all the JavaScript/CSS/images they need.
-- It updates what is already there. Run it as often as you like.
-
-At the end it prints:
+1. If you are not signed in, a browser window opens: **you** log in with Kite
+   (password → PIN/OTP) until **your own dashboard** appears.
+2. Then that **same window stays open for you to use**. It does not click anything.
+   **You** open every page you want: dashboard, My Strategies, a strategy, scanners,
+   orders, positions, holdings, charts… whatever matters to you.
+   Everything you open is recorded, plus the files and data each page loads.
+3. When you are done, come back to **PyCharm** and press **ENTER** in that window.
+   (Ctrl+C also finishes.)
 
 ```
-[login] ✓ signed in -- https://www.streak.tech/dashboard is your real page
-[data] you are signed in -- asking 19 data endpoints
-✓ Your account data is in there: 19 API answer(s).
-What was downloaded: mirror-after-login/what-was-downloaded.html
+======================================================================
+MANUAL FETCH -- you click, it records.
+  1. A browser window opens on your dashboard.
+  2. Click/open EVERY page you want (menus, strategies, scanners...).
+  3. Come back to this PyCharm window and press ENTER to finish.
+It never clicks anything for you. Ctrl+C also finishes.
+======================================================================
+[manual] PAGE  https://www.streak.tech/dashboard
+          DATA https://core.streak.tech/get_user
+          file https://www.streak.tech/_next/static/chunks/main-….js
 ```
 
-**`N` must not be 0.** If it says `⚠ NO account data`, you were not signed in — run it again and log in.
-Open `what-was-downloaded.html` to see the exact list (pages / your data / JS / CSS / images).
+Do it a second time if you want more pages — it adds to what you already have.
 
 ## Click 2 — `2 Check offline + open site` ▶
 
-- It checks every link, then opens your offline site in the browser.
-- `✓ OK — every link … works offline` = done.
-- Ctrl+C / red square stops the site.
+- It checks what you recorded, then opens it in your browser.
+- `✗ 1 problem(s)` about a missing image is normal — the page still works.
+- Ctrl+C / red square stops it.
 
 ---
 
@@ -42,26 +43,21 @@ python tools\fetch.py
 python tools\check.py --serve
 ```
 
-Other names you might see in old notes, and what they are now:
+If you would rather have the script open the pages on its own (you asked for
+manual, so this is **not** the default):
 
-| Old thing | Now |
-|---|---|
-| `download_streak.py` | `tools/fetch.py` |
-| `download_after_login.py` | `tools/fetch.py --manual` (you click the pages) |
-| `login_and_save.py` | built into `tools/fetch.py` |
-| `check_offline.py` | `tools/check.py` |
-| `offline_server.py` | `tools/check.py --serve` |
-| `fetch_archive_images.py` | `tools/fetch.py --archive` |
+```bat
+python tools\fetch.py --auto
+```
 
 ## If it stops
 
 | Message | Do |
 |---|---|
-| `Playwright not installed` | `pip install playwright` then `playwright install chromium` |
-| `NOT signed in` after `[auto]` | your login expired mid-run → run `python tools\fetch.py` again, log in when the window opens |
-| `[archive] the image host is not responding` | optional help screenshots only — your data is already saved; retry later with `python tools\fetch.py --archive` |
-| `your saved login has expired` | `python tools\fetch.py` and log in again |
-| `✗ N problem(s)` | `python tools\fetch.py` again (only gets what is missing) |
-| `folder not found: mirror-after-login` | you have not fetched yet → click 1 |
+| `Playwright is not installed` | `pip install playwright` then `playwright install chromium` |
+| `you are NOT signed in` | Run it again and finish the Kite login |
+| `0 file(s) on disk` | You pressed ENTER before opening any page. Run it again and click some pages first |
+| `✗ 1 problem(s)` | A missing image/icon. Harmless. `python tools\fetch.py` again if you want it |
+| `npm`/`port busy` | `python tools\check.py --serve --port 8080` |
 
 More detail: [README.md](README.md)

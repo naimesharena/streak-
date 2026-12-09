@@ -343,6 +343,11 @@ def main(argv=None) -> int:
             print("     python tools/fetch.py")
         if online:
             print("Fix: python tools/fetch.py   (rewrites links so they work offline)")
+        if args.serve:
+            print("\nServing anyway -- pages work, a missing image just shows blank.")
+            serve(folder, args.port, not args.no_browser, args.also)
+        else:
+            print("You can still look at it:   python tools/check.py --serve")
         return 1
 
     print(f"✓ OK — every link in {folder} works offline. ({c['pages']} pages)")
