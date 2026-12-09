@@ -28,6 +28,25 @@ CSS_RE = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.I)
 # JS files reference lazy chunks like "/_next/static/chunks/123-abc.js"
 JS_ASSET_RE = re.compile(r"""["']((?:https?://|//|/|\w[\w.-]*/)[^"'\s\\]+\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|woff2?|json))["']""", re.I)
 SKIP = ("mailto:", "tel:", "javascript:", "data:", "blob:", "#")
+# A real asset reference from inside JS/CSS: has a directory or a known
+# extension. This kills false positives from minified code, where
+# e.src="save" or t.href="restore" are variable assignments, not links.
+ASSET_RE = re.compile(
+    r"""^(?:https?://|//|/|\.\.?/)                   # absolute, root or relative path
+      | ^[A-Za-z0-9._-]+/[^\s]*$                     # "static/chunks/x.js"
+      | \.(?:js|mjs|css|png|jpe?g|gif|webp|avif|svg|ico|cur|woff2?|ttf|otf|eot
+           |json|xml|txt|map|wasm|mp4|webm|pdf|html?)$""", re.I | re.X)
+PLACEHOLDER_RE = re.compile(r"""[\s${}`"'{}%]""")   # template code, not a path
+
+
+def looks_like_asset(ref: str) -> bool:
+    if not ref or PLACEHOLDER_RE.search(ref):
+        return False
+    if ref.lower() in ("image/png", "image/jpeg", "image/svg+xml", "text/plain",
+                       "text/html", "application/json", "text/css",
+                       "application/javascript"):   # MIME strings, not files
+        return False
+    return bool(ASSET_RE.search(ref))
 
 
 def real_ext(name: str) -> str:
@@ -57,6 +76,17 @@ def refs_in(text: str):
 def resolve_ok(base_file: Path, ref: str, root: Path | None = None) -> bool:
     rel = urllib.parse.unquote(urllib.parse.urlparse(ref).path)
     candidates = [(base_file.parent / rel).resolve()]
+    if root is not None and not rel.startswith("/") and (
+            real_ext(base_file.name) in (".js", ".mjs", ".css")):
+        # JS/CSS reference paths relative to the site root ("static/chunks/x.js"
+        # means /_next/static/chunks/x.js). Look there too, otherwise these are
+        # reported broken even though the file was downloaded.
+        try:
+            host_root = root / base_file.relative_to(root).parts[0]
+        except Exception:
+            host_root = root
+        candidates.append((host_root / rel).resolve())
+        candidates.append((host_root / "_next" / rel).resolve())
     if rel.startswith("/") and root is not None:
         # Absolute paths (common in JS chunks) resolve from the host root:
         # try the mirror root and the first-level host folder.
@@ -125,6 +155,9 @@ def check(root: Path, allowed_suffixes=("streak.tech",),
             continue  # other query-suffixed files (json/png) hold no links
         text = fp.read_text(encoding="utf-8", errors="ignore")
         refs = refs_in(text)
+        if ext in (".js", ".mjs", ".css"):
+            # e.src="save" / t.href="restore" are code, not links
+            refs = [r for r in refs if looks_like_asset(r)]
         if ext in (".js", ".mjs"):  # lazy JS chunks referenced only inside JS
             refs += JS_ASSET_RE.findall(text)
         for ref in refs:
@@ -174,6 +207,13 @@ def main(argv=None) -> int:
             print("  " + p)
         if len(problems) > 100:
             print(f"  … and {len(problems)-100} more")
+        missing_assets = [p for p in problems if "BROKEN link" in p]
+        online = [p for p in problems if "ONLINE link" in p]
+        print(f"\n  Summary: {len(missing_assets)} missing file(s), "
+              f"{len(online)} link(s) still pointing at the live site.")
+        if missing_assets:
+            print("  Only the 'BROKEN link' lines matter: those files were never downloaded.")
+            print("  Re-run the same download command; resume fetches just the missing ones.")
         print("\nFix: re-run the downloader (resume rewrites saved files):")
         print("  python tools/download_streak.py <page1-url> --out mirror --rewrite")
         print("For the after-login folder resume the manual recording:")

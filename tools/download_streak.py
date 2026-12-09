@@ -304,9 +304,19 @@ def fetch(url: str, cookies: dict, timeout: float, ua: str, extra_headers: dict 
         return resp.status, resp.headers.get_content_type() or "", resp.read()
 
 
+# Asset paths inside JS/CSS. Deliberately broad on extensions: the real site
+# references .cur (cursors), .avif, .wasm, .map, .mp4 ... which were missed,
+# so those files never downloaded and offline pages lost their icons/cursors.
+ASSET_EXTS_RE = (r"js|mjs|css|png|jpe?g|gif|webp|avif|svg|ico|cur|woff2?|ttf|otf|eot"
+                 r"|json|xml|map|wasm|mp4|webm|pdf")
 ASSET_PATH_RE = re.compile(
-    r"""["']((?:https?://|//|/|\w[\w.-]*/)[^"'\s\\]+\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json))["']""", re.I)
+    r"""["']((?:https?://|//|/|\w[\w.-]*/)[^"'\s\\]+\.(?:%s))["']""" % ASSET_EXTS_RE, re.I)
 STATIC_PATH_RE = re.compile(r"""["']((?:https?://|//|/)[^"'\s\\]*/static/[^"'\s\\]+)["']""")
+# Next.js emits chunk maps like static/chunks/3254.178696cdc39acaa2.js without
+# a leading slash, so the old regexes (which required "/" or a folder) missed
+# every lazily loaded chunk.
+REL_CHUNK_RE = re.compile(
+    r"""["']((?:static|_next)/[^"'\s\\]+?\.(?:%s))["']""" % ASSET_EXTS_RE, re.I)
 
 
 def extract_links_from_text(text: str) -> list[str]:
@@ -317,8 +327,18 @@ def extract_links_from_text(text: str) -> list[str]:
     found += ABS_URL_RE.findall(text)
     found += ASSET_PATH_RE.findall(text)
     found += STATIC_PATH_RE.findall(text)
+    for rel in REL_CHUNK_RE.findall(text):
+        # webpack chunk maps store "static/chunks/x.js"; the real URL is
+        # publicPath + that ("/_next/static/chunks/x.js"), sometimes "/static/".
+        found.append("/_next/" + rel.lstrip("/"))
+        found.append("/" + rel.lstrip("/"))
     found += ROUTE_RE.findall(text)
-    return found
+    # de-duplicate, keep order
+    seen, out = set(), []
+    for u in found:
+        if u not in seen:
+            seen.add(u); out.append(u)
+    return out
 
 
 def rewrite_links(text: str, base_url: str, out: Path, extra_hosts: list[str] | None = None) -> str:
