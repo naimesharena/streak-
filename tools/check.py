@@ -377,7 +377,17 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
                 return
             super().handle_error(request, client_address)
 
-    srv = Server(("0.0.0.0", port), Handler)
+    try:
+        srv = Server(("0.0.0.0", port), Handler)
+    except OSError as ex:
+        busy = getattr(ex, "errno", None) in (98, 10048) or "in use" in str(ex).lower()
+        if busy:
+            print(f"\n[serve] port {port} is already being used -- probably the copy of")
+            print("[serve] this script you started earlier. Close that one (Ctrl+C in its")
+            print("[serve] PyCharm tab), or use another port:")
+            print(f"[serve]     python tools\\check.py --port {port + 1}")
+            return
+        raise
     url = f"http://localhost:{port}/"
     print(f"\n[serve] your offline site: {url}")
     n_pages = sum(1 for _ in directory.rglob("*.htm*"))

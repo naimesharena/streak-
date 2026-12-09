@@ -84,3 +84,21 @@ Only one thing to check: the `[serve] serving folder:` line must point at
 Both scripts now always use your project folder, whatever folder PyCharm starts
 them from. A browser that reloads while a page is loading no longer prints
 anything.
+
+### The summary page (`what was saved`)
+
+Clicking a page name there needs the site to be running first:
+
+```
+python tools\check.py        <- start this, it opens the site
+```
+
+Then those `localhost:8000/...` links work. If the server is not running you get
+"can't reach this page" — that is normal, the files are still on disk. It is
+simpler to just use `python tools\check.py` and click around the real site.
+
+### "Only 1 page saved"
+
+Your pages are saved from the browser window that `fetch.py` opens — **including
+when you log in in that window**. Logging in never closes it any more, so keep
+clicking in the same window; every page shows `PAGE SAVED` as you go.
