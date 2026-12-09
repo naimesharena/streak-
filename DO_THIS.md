@@ -13,9 +13,13 @@
 
 ```
 [manual] PAGE  https://www.streak.tech/dashboard
-          DATA https://core.streak.tech/get_user
+          DATA  https://core.streak.tech/get_user
+          (+64 files for the previous page)
 [manual] watching… 12 page(s), 180 file(s) recorded so far
 ```
+
+Only pages **you** open are saved — plus the files and data each one loads.
+It never downloads a page you didn't open, so clicking never freezes.
 
 ## Click 2 — `2 View offline site` ▶
 

@@ -503,6 +503,9 @@ def is_login_wall(url: str, body: bytes, ctype: str) -> bool:
     return ("/dashboard" in url or "/strategy" in url or "/my-" in url) and markers == 0
 
 
+MAX_MEDIA_BYTES = 8 * 1024 * 1024     # never load a huge video into memory
+
+
 def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
           hosts: set[str], rewrite_links: bool = True, guard: bool = True) -> bool:
     if not body or not allowed(url, hosts):
@@ -772,6 +775,7 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
 
     seen: list = []
     saved = {"n": 0}
+    pending_files = {"n": 0, "last": ""}
     visited: set = set()
     stop = {"why": ""}
 
@@ -795,6 +799,10 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
         if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
             visited.add(cur)
             saved["n"] += 1
+            if pending_files["n"]:
+                print(f"          (+{pending_files['n']} files for the previous page)",
+                      flush=True)
+                pending_files["n"] = 0
             print(f"[manual] PAGE  {cur}", flush=True)
             mark_verified(token)
             if not verified_state["ok"] and any(m in html.lower() for m in ACCOUNT_MARKERS):
@@ -816,19 +824,36 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                     continue
                 if r.url in by_url and not is_data(r.url, ctype):
                     continue                      # already have it
-                body = r.body()
+                if suffix in (".mp4", ".webm", ".m3u8", ".ts", ".mp3"):
+                    continue                      # streaming media: not needed offline
+                # In manual mode save ONLY what your page really asked for.
+                # Digging chunk names out of JS meant hundreds of extra requests
+                # and made the window freeze while you were clicking.
+                if is_page(r.url, ctype) and r.url != (args.start or ""):
+                    # a page is saved from the tab you are looking at, not from a
+                    # sub-request (that is how /login, /terms, /my-strategies got in)
+                    continue
+                try:
+                    body = r.body()
+                except Exception:
+                    continue                      # body already gone: skip, keep going
+                if len(body) > MAX_MEDIA_BYTES and not is_data(r.url, ctype):
+                    continue
                 if is_page(r.url, ctype) and is_login_wall(r.url, body, ctype):
                     continue
                 if store(out, r.url, body, ctype, by_url, hosts, args.rewrite,
                          guard=is_page(r.url, ctype)):
                     saved["n"] += 1
-                    kind = "DATA " if is_data(r.url, ctype) else "file "
-                    print(f"          {kind}{r.url}", flush=True)
-                if suffix in (".js", ".mjs", ".css") or "json" in ctype:
-                    for link in links_in(body.decode("utf-8", "ignore"), strict=True):
-                        n = normalise(link, r.url)
-                        if n and allowed(n, hosts) and n not in by_url:
-                            fetch_one(out, n, ctx, by_url, hosts, args)
+                    if is_data(r.url, ctype):
+                        print(f"          DATA  {r.url}", flush=True)
+                    else:
+                        pending_files["n"] += 1
+                        pending_files["last"] = r.url.rsplit("/", 1)[-1]
+                        if pending_files["n"] % 25 == 0:
+                            print(f"          … {pending_files['n']} files saved "
+                                  f"(latest {pending_files['last']})", flush=True)
+                # (no chunk mining in manual mode -- the browser will request
+                #  anything the page really needs, and that comes through here)
             except Exception:
                 continue
 
@@ -907,6 +932,8 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 print(f"[manual] watching… {len(visited)} page(s), {len(by_url)} file(s) "
                       f"recorded so far", flush=True)
 
+        if pending_files["n"]:
+            print(f"          (+{pending_files['n']} more files)", flush=True)
         print(f"\n[manual] finished ({stop['why'] or 'stopped'}) -- {len(visited)} page(s), "
               f"{len(by_url)} file(s)", flush=True)
         record_files()      # last few responses
