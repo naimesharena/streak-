@@ -12,23 +12,20 @@
 3. When you're done, **close the browser window**. That finishes it.
 
 ```
-[manual] PAGE  https://www.streak.tech/dashboard
+[manual] PAGE SAVED  https://www.streak.tech/dashboard
+          saved as: www.streak.tech/dashboard/index.html
+          so far: 1 page(s), 1 file(s), 0 data answer(s)
           DATA  https://core.streak.tech/get_user
-          (+64 files for the previous page)
-[manual] watching… 12 page(s), 180 file(s) recorded so far
+                -> core.streak.tech/get_user.json
+          file  https://www.streak.tech/_next/static/chunks/main.js
+                -> www.streak.tech/_next/static/chunks/main.js
+[manual] watching… 1 page(s), 12 file(s) saved so far
 ```
 
-Only pages **you** open are saved — plus the files and data each one loads.
-It never downloads a page you didn't open, and it **never waits on a slow file
-while you click** — those are fetched after you close the window:
-
-```
-[manual] finished (browser window closed) -- 3 page(s), 3 file(s)
-[manual] downloading 7 file(s) your pages asked for…
-[manual] files: 7/7 saved (the rest were slow or unavailable)
-```
-
-So clicking stays responsive, always.
+**Every page you open is saved the moment you open it** — and its data and files
+download right then, with the folder path printed, so you can watch it working.
+Only pages **you** open are saved. A slow or broken file can never block your
+clicking: each one is limited to 6 seconds.
 
 ## Click 2 — `2 View offline site` ▶
 

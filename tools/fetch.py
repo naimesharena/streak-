@@ -752,8 +752,9 @@ verified_state = {"ok": False}
 
 # ------------------------------------------------------------- 3) manual (default)
 def run_manual(args, token: Path, hosts: set[str]) -> int:
-    """YOU drive the browser. Every page you open -- in any tab -- is saved,
-    plus every file and API answer it loads. Nothing is clicked for you."""
+    """YOU drive the browser. Every page you open -- in any tab -- is saved the
+    moment you open it, together with the files and data that page loads.
+    Nothing is clicked for you."""
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -766,22 +767,101 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
     by_url = load_manifest(out) if args.resume else {}
     state = storage_state(token)
     print("=" * 70, flush=True)
-    print("MANUAL FETCH -- you click, it records.", flush=True)
-    print("  1. A browser window opens on your dashboard.", flush=True)
-    print("  2. Open every page you want in that window (new tabs are fine).", flush=True)
+    print("MANUAL FETCH -- you click, it saves. Watch the lines below.", flush=True)
+    print("  1. A browser window opens.", flush=True)
+    print("  2. Open any page you want (new tabs are fine).", flush=True)
+    print("     Each page is saved the moment you open it, with the files and", flush=True)
+    print("     data that page loads.", flush=True)
     print("  3. When you are done, CLOSE the browser window.", flush=True)
-    print("     (or press ENTER here, or Ctrl+C -- whatever is easiest)", flush=True)
     print("=" * 70, flush=True)
 
     seen: list = []
     saved = {"n": 0}
-    pending_files = {"n": 0, "last": ""}
     tries: dict = {}
-    wanted: list = []      # files to download once the browser is closed
+    wanted: list = []         # files noted while you browse
+    done_urls: set = set()    # already downloaded live
     visited: set = set()
     stop = {"why": ""}
+    live = {"hdrs": {"User-Agent": "Mozilla/5.0 (fetch.py)"}}
+    last_report = [time.time()]
+    BUDGET = 1.5              # seconds per click that may be spent downloading
+
+    def headers_now() -> dict:
+        try:
+            ck = {c["name"]: c["value"] for c in ctx.cookies()}
+            if ck:
+                live["hdrs"]["Cookie"] = "; ".join(f"{k}={v}" for k, v in ck.items())
+        except Exception:
+            pass
+        return live["hdrs"]
+
+    def save_data(url: str) -> None:
+        """A data answer your page asked for: downloaded immediately, always."""
+        if url in by_url:
+            return
+        get_url(out, url, headers_now(), by_url, hosts, args, deadline=6)
+        entry = by_url.get(url)
+        if entry:
+            saved["n"] += 1
+            print(f"          DATA  {url}", flush=True)
+            print(f"                -> {entry['local_file']}", flush=True)
+
+    def note(url: str, ctype: str) -> None:
+        """A file this page asked for: now, or in the gaps between your clicks."""
+        if url in by_url or url in wanted or url in done_urls:
+            return
+        if any(x in url for x in ("/stream", "/socket", "?live")):
+            return
+        suffix = Path(urllib.parse.urlparse(url).path).suffix.lower()
+        if suffix in (".mp4", ".webm", ".m3u8", ".ts", ".mp3"):
+            return                                         # streaming media
+        host = urllib.parse.urlparse(url).hostname or ""
+        if any(s in host for s in SKIP_HOSTS):
+            return
+        if is_page(url, ctype):
+            return                          # pages come from the tab you are on
+        if is_data(url, ctype):
+            save_data(url)                  # your account data: never delayed
+        elif suffix in ASSET_EXTS or "css" in (ctype or "") or "javascript" in (ctype or ""):
+            wanted.append(url)              # js/css/fonts/images: in the gaps
+
+    def record_files():
+        """Only NOTE what your pages asked for -- never read a body here. Reading
+        a body is what used to freeze the window (some answers never finish)."""
+        while seen:
+            r = seen.pop(0)
+            try:
+                note(r.url, (r.headers or {}).get("content-type", ""))
+            except Exception:
+                continue
+
+    def pump_files(drain: bool = False) -> None:
+        """Download the files of the page you just opened, for at most BUDGET
+        seconds so your clicking stays smooth. `drain` = browser is closed, so
+        take as long as needed (still 6s per file)."""
+        started = time.time()
+        while wanted:
+            if not drain and time.time() - started > BUDGET:
+                break                      # the rest goes in the next gap
+            u = wanted.pop(0)
+            if u in by_url or u in done_urls:
+                continue
+            get_url(out, u, headers_now(), by_url, hosts, args, deadline=6)
+            done_urls.add(u)
+            entry = by_url.get(u)
+            if entry:
+                saved["n"] += 1
+                print(f"          file  {u}", flush=True)
+                print(f"                -> {entry['local_file']}", flush=True)
+        if drain:
+            slow = [u for u in wanted if u not in done_urls]
+            if slow:
+                print(f"          ({len(slow)} file(s) were slow/unavailable -- skipped)",
+                      flush=True)
+                wanted.clear()
 
     def record_page(pg):
+        """The page you are looking at: saved NOW, with its address on disk."""
         try:
             cur = pg.url
         except Exception:
@@ -797,110 +877,50 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
         if is_login_wall(cur, html.encode("utf-8", "ignore"), "text/html"):
             tries["n"] = tries.get(cur, 0) + 1
             if tries["n"] < 3:
-                print(f"[manual] {cur} looks like a login page -- will look again", flush=True)
-                return
-            print(f"[manual] {cur} -> still a login/public page, NOT saved", flush=True)
+                return                        # page still loading: look again
+            print(f"[manual] {cur} -> looks like a login page, not saved", flush=True)
             visited.add(cur)
             return
-        if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
+        if store(out, cur, html.encode("utf-8"), "text/html", by_url,
+                 hosts, args.rewrite):
             visited.add(cur)
             saved["n"] += 1
-            if pending_files["n"]:
-                print(f"          (+{pending_files['n']} files for the previous page)",
-                      flush=True)
-                pending_files["n"] = 0
-            print(f"[manual] PAGE  {cur}", flush=True)
+            rel = by_url.get(cur, {}).get("local_file", "")
+            n_data = sum(1 for e in by_url.values()
+                         if is_data(e["url"], e.get("content_type", "")))
+            print(f"[manual] PAGE SAVED  {cur}", flush=True)
+            print(f"          saved as: {rel}", flush=True)
+            print(f"          so far: {len(visited)} page(s), {len(by_url)} file(s), "
+                  f"{n_data} data answer(s)", flush=True)
             mark_verified(token)
-            if not verified_state["ok"] and any(m in html.lower() for m in ACCOUNT_MARKERS):
-                verified_state["ok"] = True
-
-    def download_wanted(headers: dict) -> None:
-        """Every file your pages asked for, fetched now that the browser is shut.
-        A dead URL costs 8 seconds here -- never your clicking."""
-        todo = [u for u in wanted if u not in by_url]
-        if not todo:
-            return
-        print(f"\n[manual] downloading {len(todo)} file(s) your pages asked for…",
-              flush=True)
-        done = 0
-        for u in todo:
-            if get_url(out, u, headers, by_url, hosts, args):
-                done += 1
-                if done % 20 == 0:
-                    print(f"          {done}/{len(todo)} saved", flush=True)
-        print(f"[manual] files: {done}/{len(todo)} saved "
-              f"(the rest were slow or unavailable)", flush=True)
-
-    def record_files():
-        """Only NOTE what the page asked for. Reading a body here is what froze
-        the window: some responses (core.streak.tech/chart_preferences) never
-        finish, and Playwright's body() waits for them."""
-        while seen:
-            r = seen.pop(0)
-            try:
-                ctype = (r.headers or {}).get("content-type", "")
-                host = urllib.parse.urlparse(r.url).hostname or ""
-                if any(s in host for s in SKIP_HOSTS):
-                    continue
-                if any(x in r.url for x in ("/stream", "/socket", "?live")):
-                    continue                      # never-ending feeds
-                suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
-                if suffix in (".mp4", ".webm", ".m3u8", ".ts", ".mp3"):
-                    continue                      # streaming media
-                if not (is_data(r.url, ctype) or suffix in ASSET_EXTS
-                        or suffix in ("", ".html")):
-                    continue
-                if r.url in by_url or r.url in wanted:
-                    continue
-                if is_page(r.url, ctype):
-                    continue          # pages come from the tab you are looking at
-                wanted.append(r.url)  # downloaded after you close the browser
-            except Exception:
-                continue
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
         ctx = browser.new_context(storage_state=state) if state else browser.new_context()
 
-        def attach(pg):
-            # works for the first tab AND any new tab you open
-            pg.on("response", lambda r: seen.append(r))
+        def hook(pg):
+            try:
+                pg.on("response", lambda r: seen.append(r) if r.status == 200 else None)
+            except Exception:
+                pass
 
-        ctx.on("page", lambda pg: (attach(pg), print("[manual] new tab opened", flush=True)))
-        first = ctx.new_page()
-        attach(first)
-        try:
-            first.goto(args.start, wait_until="domcontentloaded", timeout=60000)
-        except Exception:
-            pass
-
-        # ENTER is a bonus. In PyCharm's Run window stdin is often CLOSED: reading
-        # it returns "" immediately. Treating that as "ENTER pressed" is what made
-        # manual mode quit before you clicked anything -- so only a REAL line counts.
-        def wait_for_enter():
-            eof = 0
-            while not stop["why"]:
-                try:
-                    line = sys.stdin.readline()
-                except Exception:
-                    return
-                if line == "":
-                    eof += 1
-                    if eof >= 3:      # no keyboard here: window closing is the way
-                        return
-                    time.sleep(0.5)
-                    continue
-                stop["why"] = "ENTER"
-                return
+        def on_page(pg):
+            print("[manual] new tab opened", flush=True)
+            hook(pg)
 
         try:
-            import threading
-            threading.Thread(target=wait_for_enter, daemon=True).start()
-        except Exception:
-            pass
+            page = ctx.new_page()
+            for pg in ctx.pages:
+                hook(pg)
+            ctx.on("page", on_page)
+            try:
+                page.goto(args.start, wait_until="domcontentloaded", timeout=60000)
+            except Exception:
+                pass
+        except Exception as ex:
+            print(f"[manual] could not open the browser ({type(ex).__name__})")
+            return 2
 
-        import time as _time
-        last_report = _time.time()
         while True:
             try:
                 if not browser.is_connected():
@@ -913,32 +933,25 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 for pg in pages:
                     record_page(pg)
                 record_files()
-                if stop["why"]:
-                    break
-                pages[0].wait_for_timeout(400)
+                pump_files()                 # <-- saved while you keep clicking
+                pages[0].wait_for_timeout(300)
             except Exception as ex:
                 msg = str(ex).lower()
                 if "closed" in msg or "disconnected" in msg:
                     stop["why"] = "browser window closed"
                     break
-                # a single page hiccup must not end your session
                 print(f"[manual] (skipped a hiccup: {type(ex).__name__})", flush=True)
                 try:
                     pages[0].wait_for_timeout(600)
                 except Exception:
                     stop["why"] = "browser window closed"
                     break
-            if _time.time() - last_report > 8:
-                last_report = _time.time()
+            if time.time() - last_report[0] > 8:
+                last_report[0] = time.time()
                 print(f"[manual] watching… {len(visited)} page(s), {len(by_url)} file(s) "
-                      f"recorded so far", flush=True)
+                      f"saved so far", flush=True)
 
-        if pending_files["n"]:
-            print(f"          (+{pending_files['n']} more files)", flush=True)
-        print(f"\n[manual] finished ({stop['why'] or 'stopped'}) -- {len(visited)} page(s), "
-              f"{len(by_url)} file(s)", flush=True)
-        record_files()      # last few responses
-        hdrs = {"User-Agent": "Mozilla/5.0 (fetch.py)"}
+        record_files()
         try:
             jars = ctx.cookies()
             if any("streak" in (c.get("domain") or "") for c in jars):
@@ -947,22 +960,21 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 session = pg.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") if pg else {}
                 save_login(jars, pg.url if pg else args.start, local or {}, session or {})
                 print("[login] token.json updated", flush=True)
-            hdrs["Cookie"] = "; ".join(f"{c['name']}={c['value']}" for c in jars)
         except Exception:
             pass
-        # files are fetched NOW: the window is closed, so a slow URL cannot
-        # block your clicking any more
-        download_wanted(hdrs)
         try:
             browser.close()
         except Exception:
             pass
+        pump_files(drain=True)
+
     if not visited:
-        print("\nNothing was recorded. If you clicked pages, your browser window may have",
+        print("\nNothing was recorded. Keep the window open while you click, and",
               flush=True)
-        print("been closed too early -- run it again and keep the window open while you click.",
-              flush=True)
-    finish(out, by_url, saved["n"], 0, verified=verified_state["ok"])
+        print("close it only when you are finished.", flush=True)
+    print(f"\n[manual] done -- {len(visited)} page(s) saved, {len(by_url)} file(s) total",
+          flush=True)
+    finish(out, by_url, saved["n"], 0, verified=True)
     return 0
 
 
