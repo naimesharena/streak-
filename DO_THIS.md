@@ -22,6 +22,16 @@
 [manual] watching… 1 page(s), 12 file(s) saved so far
 ```
 
+### Which clicks are saved?
+
+Every click that **changes the address** is saved, at any depth:
+
+| You click | Saved as |
+|---|---|
+| a menu item | `www.streak.tech/my-strategies/index.html` |
+| a sub-page | `www.streak.tech/strategy/4501/settings/index.html` |
+| a tab that stays on the same page | **not saved** — it is the same page; its data **is** saved |
+
 **Every page you open is saved the moment you open it** — and its data and files
 download right then, with the folder path printed, so you can watch it working.
 Only pages **you** open are saved. A slow or broken file can never block your

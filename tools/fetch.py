@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html as html_lib
 import json
 import os
 import re
@@ -132,8 +133,10 @@ def local_path(url: str, out: Path, ctype: str = "") -> Path:
     parts = [s for s in raw.split("/") if s not in ("", ".")]
     parts = ["__" if s == ".." else s for s in parts] or ["index.html"]
     if p.query:
-        q = re.sub(r"[^A-Za-z0-9._-]+", "_", p.query)[:80]
-        parts[-1] = f"{parts[-1]}__{q}"
+        q = re.sub(r"[^A-Za-z0-9._-]+", "_", p.query)[:80].strip("_")
+        name = parts[-1]
+        stem, dot, ext = name.rpartition(".")
+        parts[-1] = f"{stem}__{q}.{ext}" if dot else f"{name}__{q}"
     if ext and not parts[-1].lower().endswith(ext):
         parts[-1] = re.sub(r"\.html$", ext, parts[-1])
     dest = Path(out) / host
@@ -490,17 +493,34 @@ def looks_signed_out(url: str, html: str) -> bool:
     return hits >= 2 and "/dashboard" in (url or "")
 
 
+def visible_text(html: str) -> str:
+    """Only what a person can READ: no <script>/<style> (the app bundle has the
+    words 'sign in to streak' on every page), and no tags."""
+    s = re.sub(r"<script\b.*?</script>", " ", html or "", flags=re.I | re.S)
+    s = re.sub(r"<style\b.*?</style>", " ", s, flags=re.I | re.S)
+    s = re.sub(r"<!--.*?-->", " ", s, flags=re.S)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = html_lib.unescape(s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def is_login_wall(url: str, body: bytes, ctype: str) -> bool:
-    """A login wall OR the public landing page looks like data but is useless --
-    never save either one."""
+    """Is this really a login card (and not an app page)?
+
+    Judged ONLY on visible text, and only when the page is small. Earlier versions
+    guessed from the address ('/strategy', '/dashboard', '/my-'), which threw away
+    real pages the user was looking at -- that is why 'discover-strategies' and
+    strategy sub-pages were not saved.
+    """
     if "html" not in (ctype or "") and Path(urllib.parse.urlparse(url).path).suffix.lower() not in ("", ".html", ".htm"):
         return False
-    text = body.decode("utf-8", "ignore").lower()[:400_000]
-    if any(w in text for w in LOGIN_WALL):
-        return True
-    # the signed-in app always mentions your account; the landing page never does
-    markers = sum(1 for m in ACCOUNT_MARKERS if m in text)
-    return ("/dashboard" in url or "/strategy" in url or "/my-" in url) and markers == 0
+    raw = body.decode("utf-8", "ignore")
+    if len(raw) > 60_000:
+        return False          # a real app page; a login card is a few KB
+    said = visible_text(raw).lower()
+    if not said or len(said) > 1200:
+        return False
+    return any(w in said for w in LOGIN_WALL)
 
 
 MAX_MEDIA_BYTES = 8 * 1024 * 1024     # never load a huge video into memory
@@ -878,7 +898,7 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
             tries["n"] = tries.get(cur, 0) + 1
             if tries["n"] < 3:
                 return                        # page still loading: look again
-            print(f"[manual] {cur} -> looks like a login page, not saved", flush=True)
+            print(f"[manual] {cur} -> still a login page, not saved", flush=True)
             visited.add(cur)
             return
         if store(out, cur, html.encode("utf-8"), "text/html", by_url,
