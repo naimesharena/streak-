@@ -776,6 +776,8 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
     seen: list = []
     saved = {"n": 0}
     pending_files = {"n": 0, "last": ""}
+    tries: dict = {}
+    wanted: list = []      # files to download once the browser is closed
     visited: set = set()
     stop = {"why": ""}
 
@@ -793,7 +795,11 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                   flush=True)
             return
         if is_login_wall(cur, html.encode("utf-8", "ignore"), "text/html"):
-            print(f"[manual] {cur} -> login page (not saved)", flush=True)
+            tries["n"] = tries.get(cur, 0) + 1
+            if tries["n"] < 3:
+                print(f"[manual] {cur} looks like a login page -- will look again", flush=True)
+                return
+            print(f"[manual] {cur} -> still a login/public page, NOT saved", flush=True)
             visited.add(cur)
             return
         if store(out, cur, html.encode("utf-8"), "text/html", by_url, hosts, args.rewrite):
@@ -808,52 +814,47 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
             if not verified_state["ok"] and any(m in html.lower() for m in ACCOUNT_MARKERS):
                 verified_state["ok"] = True
 
+    def download_wanted(headers: dict) -> None:
+        """Every file your pages asked for, fetched now that the browser is shut.
+        A dead URL costs 8 seconds here -- never your clicking."""
+        todo = [u for u in wanted if u not in by_url]
+        if not todo:
+            return
+        print(f"\n[manual] downloading {len(todo)} file(s) your pages asked for…",
+              flush=True)
+        done = 0
+        for u in todo:
+            if get_url(out, u, headers, by_url, hosts, args):
+                done += 1
+                if done % 20 == 0:
+                    print(f"          {done}/{len(todo)} saved", flush=True)
+        print(f"[manual] files: {done}/{len(todo)} saved "
+              f"(the rest were slow or unavailable)", flush=True)
+
     def record_files():
+        """Only NOTE what the page asked for. Reading a body here is what froze
+        the window: some responses (core.streak.tech/chart_preferences) never
+        finish, and Playwright's body() waits for them."""
         while seen:
             r = seen.pop(0)
             try:
-                if r.status != 200:
-                    continue
                 ctype = (r.headers or {}).get("content-type", "")
-                hostname = urllib.parse.urlparse(r.url).hostname or ""
-                if any(s in hostname for s in SKIP_HOSTS):
+                host = urllib.parse.urlparse(r.url).hostname or ""
+                if any(s in host for s in SKIP_HOSTS):
                     continue
+                if any(x in r.url for x in ("/stream", "/socket", "?live")):
+                    continue                      # never-ending feeds
                 suffix = Path(urllib.parse.urlparse(r.url).path).suffix.lower()
-                if not (is_data(r.url, ctype) or suffix in ASSET_EXTS or "html" in ctype
+                if suffix in (".mp4", ".webm", ".m3u8", ".ts", ".mp3"):
+                    continue                      # streaming media
+                if not (is_data(r.url, ctype) or suffix in ASSET_EXTS
                         or suffix in ("", ".html")):
                     continue
-                if r.url in by_url and not is_data(r.url, ctype):
-                    continue                      # already have it
-                if suffix in (".mp4", ".webm", ".m3u8", ".ts", ".mp3"):
-                    continue                      # streaming media: not needed offline
-                # In manual mode save ONLY what your page really asked for.
-                # Digging chunk names out of JS meant hundreds of extra requests
-                # and made the window freeze while you were clicking.
-                if is_page(r.url, ctype) and r.url != (args.start or ""):
-                    # a page is saved from the tab you are looking at, not from a
-                    # sub-request (that is how /login, /terms, /my-strategies got in)
+                if r.url in by_url or r.url in wanted:
                     continue
-                try:
-                    body = r.body()
-                except Exception:
-                    continue                      # body already gone: skip, keep going
-                if len(body) > MAX_MEDIA_BYTES and not is_data(r.url, ctype):
-                    continue
-                if is_page(r.url, ctype) and is_login_wall(r.url, body, ctype):
-                    continue
-                if store(out, r.url, body, ctype, by_url, hosts, args.rewrite,
-                         guard=is_page(r.url, ctype)):
-                    saved["n"] += 1
-                    if is_data(r.url, ctype):
-                        print(f"          DATA  {r.url}", flush=True)
-                    else:
-                        pending_files["n"] += 1
-                        pending_files["last"] = r.url.rsplit("/", 1)[-1]
-                        if pending_files["n"] % 25 == 0:
-                            print(f"          … {pending_files['n']} files saved "
-                                  f"(latest {pending_files['last']})", flush=True)
-                # (no chunk mining in manual mode -- the browser will request
-                #  anything the page really needs, and that comes through here)
+                if is_page(r.url, ctype):
+                    continue          # pages come from the tab you are looking at
+                wanted.append(r.url)  # downloaded after you close the browser
             except Exception:
                 continue
 
@@ -937,15 +938,21 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
         print(f"\n[manual] finished ({stop['why'] or 'stopped'}) -- {len(visited)} page(s), "
               f"{len(by_url)} file(s)", flush=True)
         record_files()      # last few responses
+        hdrs = {"User-Agent": "Mozilla/5.0 (fetch.py)"}
         try:
-            if any("streak" in (c.get("domain") or "") for c in ctx.cookies()):
+            jars = ctx.cookies()
+            if any("streak" in (c.get("domain") or "") for c in jars):
                 pg = (ctx.pages or [None])[0]
                 local = pg.evaluate("() => Object.fromEntries(Object.entries(localStorage))") if pg else {}
                 session = pg.evaluate("() => Object.fromEntries(Object.entries(sessionStorage))") if pg else {}
-                save_login(ctx.cookies(), pg.url if pg else args.start, local or {}, session or {})
+                save_login(jars, pg.url if pg else args.start, local or {}, session or {})
                 print("[login] token.json updated", flush=True)
+            hdrs["Cookie"] = "; ".join(f"{c['name']}={c['value']}" for c in jars)
         except Exception:
             pass
+        # files are fetched NOW: the window is closed, so a slow URL cannot
+        # block your clicking any more
+        download_wanted(hdrs)
         try:
             browser.close()
         except Exception:
@@ -957,6 +964,41 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
               flush=True)
     finish(out, by_url, saved["n"], 0, verified=verified_state["ok"])
     return 0
+
+
+def get_url(out: Path, url: str, headers: dict, by_url: dict, hosts: set[str],
+            args, deadline: float = 8.0) -> bool:
+    """One file over plain HTTP with a REAL 8-second budget for the whole file.
+
+    socket timeouts only limit each read, so a server that dribbles one byte at a
+    time could stall for minutes (exactly what core.streak.tech/chart_preferences
+    does). Here we stop at the deadline and move on."""
+    if url in by_url:
+        return False
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        started = time.time()
+        with urllib.request.urlopen(req, timeout=deadline) as r:
+            if r.status != 200:
+                return False
+            ctype = r.headers.get("content-type", "")
+            chunks, total = [], 0
+            while True:
+                if time.time() - started > deadline:
+                    return False                     # gave up: not worth a hang
+                piece = r.read(64 * 1024)
+                if not piece:
+                    break
+                total += len(piece)
+                if total > MAX_MEDIA_BYTES:
+                    return False
+                chunks.append(piece)
+            body = b"".join(chunks)
+        if not body:
+            return False
+        return store(out, url, body, ctype, by_url, hosts, args.rewrite, guard=False)
+    except Exception:
+        return False
 
 
 def fetch_one(out: Path, url: str, ctx, by_url: dict, hosts: set[str], args) -> bool:
@@ -1288,6 +1330,7 @@ def main(argv=None) -> int:
     # --- screenshots for the offline archive: public files, no login needed.
     # Alone with --archive.
     if args.archive:
+        args.archive_after = True
         print(f"[archive] filling in missing screenshots in {args.archive} ...")
         fetch_archive_images(Path(args.archive), min(args.timeout, 15))
         print(f"Check it:  python tools/check.py {args.archive}")
@@ -1357,8 +1400,10 @@ def main(argv=None) -> int:
 
 
 def archive_images_last(args):
-    """Help-page screenshots, done AFTER your data is safe. Optional: a slow or
-    blocked host must never spoil the run."""
+    """Help-page screenshots. Only with --archive: it used to add ~50 seconds to
+    every normal run, and has nothing to do with your own data."""
+    if not getattr(args, "archive_after", False):
+        return
     folder = Path("archive")
     if not (folder / "index.html").is_file():
         return

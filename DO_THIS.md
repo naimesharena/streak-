@@ -19,7 +19,16 @@
 ```
 
 Only pages **you** open are saved — plus the files and data each one loads.
-It never downloads a page you didn't open, so clicking never freezes.
+It never downloads a page you didn't open, and it **never waits on a slow file
+while you click** — those are fetched after you close the window:
+
+```
+[manual] finished (browser window closed) -- 3 page(s), 3 file(s)
+[manual] downloading 7 file(s) your pages asked for…
+[manual] files: 7/7 saved (the rest were slow or unavailable)
+```
+
+So clicking stays responsive, always.
 
 ## Click 2 — `2 View offline site` ▶
 
