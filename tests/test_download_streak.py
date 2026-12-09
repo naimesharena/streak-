@@ -938,3 +938,19 @@ class TestAfterLoginSelfContained(unittest.TestCase):
         import download_after_login as dal
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(dal.report_output(Path(tmp) / "nope"), 1)
+
+
+class TestCheckAll(unittest.TestCase):
+    """`check_all.py` (PyCharm config 3) must check whatever exists, skip
+    what doesn't, and let the after-login folder borrow shared files from
+    mirror/ -- so one button always gives a sensible answer."""
+
+    def test_skips_missing_and_passes_archive(self):
+        import subprocess
+        root = Path(__file__).resolve().parent.parent
+        r = subprocess.run([sys.executable, str(root / "tools" / "check_all.py")],
+                           cwd=str(root), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
+        self.assertIn("archive", r.stdout)
+        self.assertIn("OK", r.stdout)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)

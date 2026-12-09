@@ -7,7 +7,10 @@
 > [`archive/notice.html`](archive/notice.html) (original:
 > <https://www.streak.tech/notice>, notice dated 19 Nov 2026).
 
-> 📘 **New here? Start with the complete step-by-step guide: [`GUIDE.md`](GUIDE.md)**
+> 🚀 **Just want to know what to do? → [`START_HERE.md`](START_HERE.md)**
+> (setup → login → download 2 → record 2b → check 3 → browse 4, in plain steps)
+>
+> 📘 **Complete reference manual: [`GUIDE.md`](GUIDE.md)**
 > (install → Kite login → cookie export → download → resume missed pages →
 > JavaScript/`--render` → offline test → troubleshooting).
 

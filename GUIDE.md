@@ -36,6 +36,8 @@ Everything else in this guide explains each step, options, and fixes.
 
 ## 🖥️ Using PyCharm — which file runs first?
 
+> 🚀 **First time? Read [`START_HERE.md`](START_HERE.md) — same steps, one page, less text.**
+
 **Run order (always this order):**
 
 | Order | Run configuration (already in this repo) | File | What it does |
@@ -412,6 +414,7 @@ buttons — menus only.
 Run this **after** the download(s), every time you download more:
 
 ```bash
+python tools/check_all.py                             # config 3: checks everything you made
 python tools/check_offline.py mirror                  # config 2 download
 python tools/check_offline.py mirror-after-login      # config 2b recording
 python tools/check_offline.py archive                 # the ready-made archive
