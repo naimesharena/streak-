@@ -646,9 +646,11 @@ def store(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
     if guard and is_page(url, ctype) and is_login_wall(url, body, ctype):
         print(f"    [login] {url} is the LOGIN page, not your data -- not saved.")
         raise PermissionError("login wall")
-    # a saved PAGE is always a static snapshot: it must open offline, not boot
+    # PAGES KEEP THEIR JAVASCRIPT: the app's own code is what makes menus,
+    # dropdowns, switches and buttons work. Its data calls are answered from the
+    # local folder instead (see make_live.py / service worker).
     return _store_file(out, url, body, ctype, by_url, hosts, rewrite_links,
-                       snapshot=is_page(url, ctype))
+                       snapshot=False)
 
 
 def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
@@ -940,6 +942,7 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
     visited: set = set()
     stop = {"why": ""}
     live = {"hdrs": {"User-Agent": "Mozilla/5.0 (fetch.py)"}}
+    files = {"n": 0}
     last_report = [time.time()]
     BUDGET = 1.5
 
@@ -1005,8 +1008,10 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 entry = by_url.get(u)
                 if entry:
                     saved["n"] += 1
-                    print(f"          file  {u}", flush=True)
-                    print(f"                -> {entry['local_file']}", flush=True)
+                    files["n"] += 1
+                    if files["n"] % 25 == 0:
+                        print(f"          … {files['n']} file(s) saved "
+                              f"(latest: {Path(entry['local_file']).name})", flush=True)
             if drain and wanted:
                 print(f"          ({len(wanted)} file(s) were slow/unavailable -- skipped)",
                       flush=True)
@@ -1037,15 +1042,19 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 print(f"[manual] {cur} -> looks like a login page, not saved", flush=True)
                 visited.add(cur)
                 return
-            # any stylesheet the page needs: queue it (they are small and matter
-            # for how the page looks offline)
-            for css in re.findall(r"""<link\b[^>]*rel\s*=\s*['"]?stylesheet['"]?[^>]*>""",
-                                  html, flags=re.I):
-                m = re.search(r"""href\s*=\s*['"]([^'"]+)['"]""", css, flags=re.I)
-                if m:
-                    full = normalise(m.group(1), cur)
+            # every file the page's own HTML points at: scripts (these are the
+            # buttons/menus!), stylesheets, images. A script the browser never
+            # asked for again would otherwise be missing -> dead buttons.
+            asset_refs = (
+                r"""<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""",
+                r"""<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*\bhref\s*=\s*["']([^"']+)["']""",
+                r"""<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""",
+            )
+            for ref in asset_refs:
+                for found in re.findall(ref, html, flags=re.I):
+                    full = normalise(found, cur)
                     if full and allowed(full, hosts) and full not in by_url:
-                        note(full, "text/css")
+                        note(full, "text/css" if "stylesheet" in ref else "text/javascript")
             if store(out, cur, html.encode("utf-8"), "text/html", by_url,
                      hosts, args.rewrite):
                 visited.add(cur)
@@ -1513,6 +1522,10 @@ def finish(out: Path, by_url: dict, saved: int, failed: int, verified: bool = Tr
     print(f"\nDone. {total_now} file(s) on disk" + (f" ({failed} skipped)" if failed else "")
           + f": {pages} pages, {data} data/API, {js} JS/CSS.")
     n_data = write_plan(out, by_url)
+    try:
+        make_live(out, by_url)          # worker + local server + _api data
+    except Exception as ex:
+        print(f"[live] could not finish the copy ({type(ex).__name__}: {ex})")
     if not verified:
         print("\n⚠ No signed-in page was recorded -- nothing here is your account data.")
         print("  Run again and log in; then open a few pages yourself.")
@@ -1523,6 +1536,252 @@ def finish(out: Path, by_url: dict, saved: int, failed: int, verified: bool = Tr
         print(f"\n✓ Your account data is in there: {n_data} API answer(s).")
     print(f"\nOpen it:  double-click   {out / 'Start here.html'}")
     print("(no server, no internet -- everything is in that folder)")
+
+
+# ===================== make the copy behave like the live site =====================
+# A saved page keeps the app's JavaScript -- that is what makes menus, dropdowns,
+# switches and buttons work. To keep it offline, each page gets a 3-line script
+# that turns on a local worker; that worker answers the app's data calls
+# (core.streak.tech/get_user, chart_preferences, ...) from <folder>/_api/
+
+SW_JS = """/* Offline copy: answers the app's requests from this folder. */
+const SCOPE = new URL("./", self.location).pathname;
+self.addEventListener("install", e => self.skipWaiting());
+self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+
+self.addEventListener("fetch", event => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.protocol !== "http:" && url.protocol !== "https:") return;
+  event.respondWith(handle(req, url));
+});
+
+async function handle(req, url) {
+  const api = await apiAnswer(url);
+  if (api) return api;
+  // SCOPE is the PAGE's folder, e.g. "/www.streak.tech/dashboard/".
+  // The app asks for "/app.js" or "/_next/...", which live at the SITE root
+  // ("/www.streak.tech/app.js"), not inside the page's folder.
+  const path = url.pathname.replace(/^\/+/, "");
+  const root = SCOPE.replace(/[^/]+\/$/, "");      // page folder -> site root
+  const tries = [
+    root + path,                                    // site root: the usual case
+    SCOPE + path,                                   // the page's own folder
+    path                                            // the copy's own root
+  ];
+  for (const rel of tries) {
+    const hit = await file(rel);
+    if (hit) return hit;
+  }
+  if (/json|api|graphql/.test(url.pathname + url.hostname)) return json({});
+  return new Response("", {status: 404});
+}
+
+function scope() {
+  // registration.scope always ends with "/", so relative paths stay inside it
+  var s = self.registration.scope;
+  return s.endsWith("/") ? s : s + "/";
+}
+
+async function file(path) {
+  try {
+    const r = await fetch("/" + path.replace(/^\/+/, ""), {cache: "no-store"});
+    if (r.ok) return r;
+  } catch (e) {}
+  return null;
+}
+
+async function apiAnswer(url) {
+  // the app asks core.streak.tech/get_user -> we look in _api/core.streak.tech/
+  // (and with the host stripped, for files saved from a bare path)
+  const path = url.pathname.split("?")[0].replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!path) return null;
+  const hosts = [url.hostname, "www.streak.tech", "core.streak.tech", ""];
+  for (const h of hosts) {
+    for (const name of [path + ".json", path + "/index.json"]) {
+      const rel = "_api/" + (h ? h + "/" : "") + name;
+      const hit = await file(rel);
+      if (hit) {
+        return new Response(hit.body, {
+          status: 200,
+          headers: {"Content-Type": "application/json",
+                    "Access-Control-Allow-Origin": "*"}
+        });
+      }
+    }
+  }
+  return null;
+}
+
+function json(obj) {
+  return new Response(JSON.stringify(obj), {
+    status: 200,
+    headers: {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}
+  });
+}
+"""
+
+BOOT_JS = """/* offline copy: turn on the local worker, then reload once */
+(function () {
+  if (location.protocol === "file:") {
+    var t = "http://127.0.0.1:8765/" + location.pathname.replace(/^\\/+/, "");
+    location.replace(t);
+    return;
+  }
+  if (!("serviceWorker" in navigator)) return;
+  var scope = location.pathname.replace(/[^/]*$/, "");     // this page's folder
+  if (navigator.serviceWorker.controller) return;
+  navigator.serviceWorker.register("_live/sw.js", {scope: scope})
+    .then(function () { if (!navigator.serviceWorker.controller) location.reload(); })
+    .catch(function () {});
+})();
+"""
+
+LOCAL_PY = '''"""Run the offline copy exactly as if it were the live site.
+
+A browser only lets a page use a service worker on a normal http address, so we
+serve this folder on 127.0.0.1 (this machine only -- it is NOT the internet).
+"""
+import http.server
+import socketserver
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def end_headers(self):
+        if not getattr(self, "_no_store", False):
+            self._no_store = True
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def serve(root: Path, port: int = PORT) -> None:
+    handler = lambda *a, **kw: Handler(*a, directory=str(root), **kw)
+    httpd = Server(("127.0.0.1", port), handler)
+    url = "http://127.0.0.1:%d/Start%%20here.html" % port
+    print("Your offline copy is running at " + url)
+    print("Keep this window open while you use it. Ctrl+C stops it.")
+    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\\nstopped")
+
+
+if __name__ == "__main__":
+    here = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+    serve(here)
+'''
+
+BAT = ("@echo off\r\n"
+       "rem Double-click this to open your offline copy\r\n"
+       'cd /d "%~dp0"\r\n'
+       'python "%~dp0_live\\local.py" "%~dp0"\r\n'
+       "pause\r\n")
+
+START_CSS = ("body{font:16px system-ui;margin:40px;max-width:900px}li{margin:9px 0}"
+             "a{color:#0b5ed7}code{background:#f2f4f7;padding:2px 6px;border-radius:4px}")
+
+
+def make_live(out: Path, by_url: dict) -> None:
+    """Turn the folder into a copy that behaves like the live site.
+
+    Files it adds:
+      _live/sw.js        answers the app's data calls from _api/
+      _live/boot.js      turns that worker on for a page
+      _live/local.py     serves the folder on 127.0.0.1 (workers need http)
+      Open offline copy.bat   double-click launcher
+      _api/<path>.json   your saved data answers
+    """
+    out = Path(out)
+    live = out / "_live"
+    live.mkdir(parents=True, exist_ok=True)
+    (live / "sw.js").write_text(SW_JS, encoding="utf-8")
+    (live / "boot.js").write_text(BOOT_JS, encoding="utf-8")
+    (live / "local.py").write_text(LOCAL_PY, encoding="utf-8")
+    try:
+        (out / "Open offline copy.bat").write_text(BAT, encoding="utf-8", newline="")
+    except Exception:
+        pass
+
+    # your saved data answers, reachable as _api/<path>.json
+    n_api = 0
+    for e in by_url.values():
+        url = e.get("url", "")
+        if not is_data(url, e.get("content_type", "")):
+            continue
+        src = out / e.get("local_file", "")
+        if not src.is_file():
+            continue
+        rel = urllib.parse.urlparse(url).path.strip("/")
+        if not rel:
+            continue
+        try:
+            dest = out / "_api" / (rel + ".json")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(src.read_bytes())
+            n_api += 1
+        except Exception:
+            continue
+
+    # every page: its own tiny worker + boot script, in its own folder, so the
+    # worker's scope always matches the folder the page lives in
+    n_pages = 0
+    for page in out.rglob("*.htm*"):
+        if "_live" in page.parts or "_api" in page.parts:
+            continue
+        try:
+            html = page.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        html = re.sub(r"<script[^>]*_live/boot\.js[^>]*>\s*</script>", "", html, flags=re.I)
+        tag = '<script src="_live/boot.js"></script>'
+        try:
+            (page.parent / "_live").mkdir(exist_ok=True)
+            (page.parent / "_live" / "boot.js").write_text(BOOT_JS, encoding="utf-8")
+            (page.parent / "_live" / "sw.js").write_text(SW_JS, encoding="utf-8")
+        except Exception:
+            continue
+        if re.search(r"<head\b", html, flags=re.I):
+            html = re.sub(r"(<head\b[^>]*>)", r"\1" + tag, html, count=1, flags=re.I)
+        else:
+            html = tag + html
+        page.write_text(html, encoding="utf-8")
+        n_pages += 1
+
+    pages = sorted(p.relative_to(out).as_posix() for p in out.rglob("*.htm*")
+                   if "_live" not in p.parts and "_api" not in p.parts
+                   and p.name not in ("Start here.html", "what-was-downloaded.html"))
+    rows = "".join("<li><a href='%s'>%s</a></li>" % (p, p) for p in pages)
+    (out / "Start here.html").write_text(
+        "<!doctype html><meta charset='utf-8'><title>Your offline Streak</title>"
+        "<style>" + START_CSS + "</style>"
+        "<h1>Your offline Streak copy</h1>"
+        "<p><b>To use it like the real site (buttons, menus, dropdowns working):</b><br>"
+        "double-click <code>Open offline copy.bat</code> in this folder. A black window "
+        "opens and your browser opens the copy. Keep that window open while you use it."
+        "</p>"
+        "<p><small>That window is a tiny local server on 127.0.0.1 -- it is only this "
+        "PC, no internet.</small></p>"
+        "<h2>Pages</h2><ul>" + rows + "</ul>"
+        "<p><small>%d page(s), %d data answer(s).</small></p>" % (n_pages, n_api),
+        encoding="utf-8")
+    print(f"[live] {n_pages} page(s) can run offline, {n_api} data answer(s) wired up")
+    print(f"[live] open it:  double-click  {out / 'Open offline copy.bat'}")
 
 
 def report(out: Path, by_url: dict):

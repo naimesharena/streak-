@@ -119,10 +119,14 @@ def resolve_ok(base_file: Path, ref: str, root: Path) -> bool:
     return False
 
 
+SKIP_DIRS = {"_live", "_api"}
+
+
 def saved_files(root: Path) -> list[Path]:
     exts = {".html", ".htm", ".css", ".js", ".mjs"}
     return sorted(f for f in root.rglob("*")
-                  if f.is_file() and (real_ext(f.name) in exts or "__" in f.name))
+                  if f.is_file() and (real_ext(f.name) in exts or "__" in f.name)
+                  and not any(part in SKIP_DIRS for part in f.parts))
 
 
 def in_companion(comp: Path, page_file: Path, ref: str, root: Path) -> bool:
@@ -157,6 +161,8 @@ def problems_in(root: Path, allowed=("streak.tech",)) -> list[str]:
     root = Path(root)
     if not root.is_dir():
         return [f"folder not found: {root}"]
+    # _live/ and _api/ are the offline engine, not pages of your copy
+    # (their links are the app's own URLs, answered by the worker)
     problems: list[str] = []
     pending: list[str] = []
     mp = root / "manifest.json"
