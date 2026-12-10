@@ -1,0 +1,378 @@
+[
+  {
+    "question": "Why did my order get rejected ?",
+    "original_url": "https://help.streak.tech/xtzb4bbezlfwz39n9fj4uhwm"
+  },
+  {
+    "question": "Can I log in with multiple accounts on Streak?",
+    "original_url": "https://help.streak.tech/ixngthse7mdkgsxrrogr92xy"
+  },
+  {
+    "question": "What is the significance of R1, R2, R3, and S1, S2, S3?",
+    "original_url": "https://help.streak.tech/nirltk6qz1lr6wls66jtyv44"
+  },
+  {
+    "question": "I can't find commodity contracts on Streak. Why?",
+    "original_url": "https://help.streak.tech/m9knflf8pq418jyqb18aq30l"
+  },
+  {
+    "question": "Are there any charges for using the Streak platform?",
+    "original_url": "https://help.streak.tech/s6u88q5uq7laclgpzux1hcy7"
+  },
+  {
+    "question": "Can I trade currency pairs on the Streak platform?",
+    "original_url": "https://help.streak.tech/y2lo4294ydq3neuwdtdegy45"
+  },
+  {
+    "question": "Is it secure to log in to Streak with my Kite credentials?",
+    "original_url": "https://help.streak.tech/gkthhactr9xcj6105u7nwewd"
+  },
+  {
+    "question": "How to avail margin benefits while trading in options contracts in Streak?",
+    "original_url": "https://help.streak.tech/la3jjnwssls71a07puxxhflq"
+  },
+  {
+    "question": "Can I automate my trades using Streak?",
+    "original_url": "https://help.streak.tech/ilhvfy2r7zivr5ylr3bb6ye0"
+  },
+  {
+    "question": "Can I create my own watchlists and place trades directly from the dashboard?",
+    "original_url": "https://help.streak.tech/e8x4gnjr159iwpa48lucwh6a"
+  },
+  {
+    "question": "I can't find period min and period max functions on Streak?",
+    "original_url": "https://help.streak.tech/t0en438acdncy8ig65pl09gf"
+  },
+  {
+    "question": "How do I log in to Streak?",
+    "original_url": "https://help.streak.tech/ekkmu5uzwgwwa973eeqya9ni"
+  },
+  {
+    "question": "Can I use Streak if my demat account is with a broker other than Zerodha?",
+    "original_url": "https://help.streak.tech/h7nptcdw68d1a8usqfkldom7"
+  },
+  {
+    "question": "What are technicals, and are they calculated in real time?",
+    "original_url": "https://help.streak.tech/e66dk8ottx6iphzt2n8augxi"
+  },
+  {
+    "question": "How many entry and exit conditions can be added in a strategy?",
+    "original_url": "https://help.streak.tech/wcyaguzrnqavp82hu2d0xxeu"
+  },
+  {
+    "question": "Can I create scanner conditions on Weekly and Monthly timeframes in Streak?",
+    "original_url": "https://help.streak.tech/qm9s724jvyzdq115l3ce7wuk"
+  },
+  {
+    "question": "Why am I seeing the error \"At least one condition must use the base timeframe\"?",
+    "original_url": "https://help.streak.tech/xobvuqy8oqhs0ylml95x0bwj"
+  },
+  {
+    "question": "Do you provide APIs to access your screeners and strategies ?",
+    "original_url": "https://help.streak.tech/viyffgenvqumob78kx2vyn94"
+  },
+  {
+    "question": "How frequently do live scanner results update?",
+    "original_url": "https://help.streak.tech/j9ol6rt5o010kmpmac3uh9et"
+  },
+  {
+    "question": "Can I use 3 min and 5 min candle intervals in the strategy inputs?",
+    "original_url": "https://help.streak.tech/o2icipegxzppazmru8ostoef"
+  },
+  {
+    "question": "How do I pause a scanner?",
+    "original_url": "https://help.streak.tech/ntrbv5yhn7yxv9tda9msc46d"
+  },
+  {
+    "question": "Does streak provide any additional leverage for my trades?",
+    "original_url": "https://help.streak.tech/xe0ksz4wxrcabkko6xcd8tt0"
+  },
+  {
+    "question": "Can I use my custom watchlist for scanners and strategies?",
+    "original_url": "https://help.streak.tech/tg71zwoffx4zczh8trps92eu"
+  },
+  {
+    "question": "What is the Live Backtest section?",
+    "original_url": "https://help.streak.tech/xpnuox20hobq52pedxt16jst"
+  },
+  {
+    "question": "Where can I view my holdings?",
+    "original_url": "https://help.streak.tech/iq2x9brgkxbzbd2ssswdvgay"
+  },
+  {
+    "question": "What are Discover Scanners, and how can I use them?",
+    "original_url": "https://help.streak.tech/sqmfgcyr7hwb3y25fkfh94pa"
+  },
+  {
+    "question": "What is the Live Scanners tab?",
+    "original_url": "https://help.streak.tech/se8iyu81gm98k1pu9anum9kl"
+  },
+  {
+    "question": "How can I create my own watchlist?",
+    "original_url": "https://help.streak.tech/q6iyeqmd1hccdlf3r6dx53jc"
+  },
+  {
+    "question": "How do I create my own scanner?",
+    "original_url": "https://help.streak.tech/bpx35huzlan2tv9orfq6gjnw"
+  },
+  {
+    "question": "How do I log out of the platform?",
+    "original_url": "https://help.streak.tech/liiixnfqki85uhqhbopipd6a"
+  },
+  {
+    "question": "How do I take a scanner live in Streak?",
+    "original_url": "https://help.streak.tech/tvn5t2x0syf1f9zjeaob3xxz"
+  },
+  {
+    "question": "How many stocks can I add to one watchlist?",
+    "original_url": "https://help.streak.tech/nsrmmknd3rncu0aa5c6a1euv"
+  },
+  {
+    "question": "What does the RSI(14) value signify?",
+    "original_url": "https://help.streak.tech/sv8l9q819f7oka8kbeahb64p"
+  },
+  {
+    "question": "How multiple timeframes work in backtest?",
+    "original_url": "https://help.streak.tech/bveyng9ssjyw5mhdysi9c55z"
+  },
+  {
+    "question": "I can't find some math functions like addition(+), subtraction (-), multiplication(*), Division(/)",
+    "original_url": "https://help.streak.tech/tw24c89dpca2c5otluagukmn"
+  },
+  {
+    "question": "I am using Multi-timeframes with Nth candle and Previous N candle condition but my scanner results are not matching",
+    "original_url": "https://help.streak.tech/urlqwne6fr61ntgykqr27wkj"
+  },
+  {
+    "question": "Which is the most profitable strategies and scanners on streak?",
+    "original_url": "https://help.streak.tech/boaczsurvhsz1d9hztb0jmve"
+  },
+  {
+    "question": "I am unable to run backtest on options contracts?",
+    "original_url": "https://help.streak.tech/l9j9k560rvqifmpgvbh1c82l"
+  },
+  {
+    "question": "Why am I unable to add NSDL stock on the Streak platform?",
+    "original_url": "https://help.streak.tech/nzut2h6ds5070aelhy04u0d5"
+  },
+  {
+    "question": "Can I use Streak on mobile?",
+    "original_url": "https://help.streak.tech/hgf9tsysfms8tvlpicbaub7l"
+  },
+  {
+    "question": "My stop loss got triggered even though I don't see the price reaching my stop level on the chart?",
+    "original_url": "https://help.streak.tech/vldld81w8ywucu7i7040aa1i"
+  },
+  {
+    "question": "Difference betweeen \"crosses above\" and \"higher than\" comparator",
+    "original_url": "https://help.streak.tech/fr3jgo77twtv520rgzd6i7ni"
+  },
+  {
+    "question": "Can I trade BSE-listed stocks?",
+    "original_url": "https://help.streak.tech/exshxnr63rumuuccdtp0f0ax"
+  },
+  {
+    "question": "How to add \"and\" and \"or\" condition in the same Strategy?",
+    "original_url": "https://help.streak.tech/vbgeqlecn8knaiw9ck8l2qsd"
+  },
+  {
+    "question": "Does Streak support Margin trading facility? Can I place orders using MTF ?",
+    "original_url": "https://help.streak.tech/da7nay9u2kdm1visb5e5zai1"
+  },
+  {
+    "question": "When are entry conditions evaluated when using two different timeframes in Options Trader mode?",
+    "original_url": "https://help.streak.tech/cmun5e4no1to4l7tzyvr3rds"
+  },
+  {
+    "question": "How to share my Strategy and scanners with others?",
+    "original_url": "https://help.streak.tech/w3g5lf23zsl3jyetr6aqy20n"
+  },
+  {
+    "question": "Are my privately created strategies and scanners secure?",
+    "original_url": "https://help.streak.tech/zuhs23mia62hjq5cscnrxeed"
+  },
+  {
+    "question": "How many scanners can I take live at any given point in time?",
+    "original_url": "https://help.streak.tech/iel46xraxtufutqo3f73eb7k"
+  },
+  {
+    "question": "Can I place orders more than the freeze limit on Streak?",
+    "original_url": "https://help.streak.tech/n564koqcc0vg8m5mtka3wqvl"
+  },
+  {
+    "question": "I got a trigger post 3.30 pm based on my Strategy setup. Can I place the orders ?",
+    "original_url": "https://help.streak.tech/fpbo8ptx64940b5koaovuklc"
+  },
+  {
+    "question": "I have closed my position but can still see my P&L running in the live strategies page?",
+    "original_url": "https://help.streak.tech/n99aufr4zsfqyqvugaiedefr"
+  },
+  {
+    "question": "Why there is a mismatch in entries in backtest and notification based trading?",
+    "original_url": "https://help.streak.tech/wtbu1t4t6frfyaqt6ipmwqny"
+  },
+  {
+    "question": "Can I get call support for my query?",
+    "original_url": "https://help.streak.tech/ddhcyexno68pzlhybneib3h0"
+  },
+  {
+    "question": "I had set the combined stop loss as Rs 1000 but I can see that my loss is more than the amount set?",
+    "original_url": "https://help.streak.tech/ks8tvyn620qqd1y031an8bv2"
+  },
+  {
+    "question": "What is the difference between Equity trader and Options trader?",
+    "original_url": "https://help.streak.tech/j19stda7khexceoyw38hbxv8"
+  },
+  {
+    "question": "Does the past performance of a discover strategy guarantee similar results in the future?",
+    "original_url": "https://help.streak.tech/doe6tejb3u04kl1ervsiobfa"
+  },
+  {
+    "question": "I have a trading idea in mind and want to replicate it on the Streak. How to get support on this?",
+    "original_url": "https://help.streak.tech/mxit0tbrp4eshqmy81bky754"
+  },
+  {
+    "question": "I don't see this particular indicator on the Streak platform. How to get it on the platform?",
+    "original_url": "https://help.streak.tech/kh8gfd5sx4s60dje5o9zln77"
+  },
+  {
+    "question": "How to add Heikin Ashi candlestick to my strategies and scanners?",
+    "original_url": "https://help.streak.tech/lumxubfpkincw89hmstqjl60"
+  },
+  {
+    "question": "How much margin or leverage is provided by Streak?",
+    "original_url": "https://help.streak.tech/mnnrtxi8l76jyz1x4trzdcsw"
+  },
+  {
+    "question": "Does Streak support After market orders?",
+    "original_url": "https://help.streak.tech/aw9jfdp2j218picamdzoe0uf"
+  },
+  {
+    "question": "What are discover strategies? How to use them?",
+    "original_url": "https://help.streak.tech/vckddbca8ngrrdoa224eg4xv"
+  },
+  {
+    "question": "Does Streak support Renko charts?",
+    "original_url": "https://help.streak.tech/pb3019ik1h7z3izmzdqckzu6"
+  },
+  {
+    "question": "How does Streak generate signals on my input conditions?",
+    "original_url": "https://help.streak.tech/d6vkbodone0hsip7dbikgu3n"
+  },
+  {
+    "question": "My stop loss got hit even though the price didn't reach the level? Why?",
+    "original_url": "https://help.streak.tech/vrcqph19t8ghx7ess3fx64fl"
+  },
+  {
+    "question": "What does EN, EX and SO depicts on the chart?",
+    "original_url": "https://help.streak.tech/m2ggix0dgfykw0h0nre6faa2"
+  },
+  {
+    "question": "Will Streak square off my MIS position if my target profit or stop loss is not triggered?",
+    "original_url": "https://help.streak.tech/u35mikvpcigwrd72k6bonzmd"
+  },
+  {
+    "question": "What is latency on the Streak platform for signal generation?",
+    "original_url": "https://help.streak.tech/qwg1xp15ppb07r4yvbjwjwxi"
+  },
+  {
+    "question": "How does Streak manage target profit and stop loss?",
+    "original_url": "https://help.streak.tech/w6fsx9ngbkv5h9qyy2izbicy"
+  },
+  {
+    "question": "I can't see my strategies and scanners that were created in the older version of Streak in the new platform?",
+    "original_url": "https://help.streak.tech/uzi0iv5zi5ka7f5a5hdjkab0"
+  },
+  {
+    "question": "I can't find dynamic contract feature in the new Streak platform?",
+    "original_url": "https://help.streak.tech/thg2xwteyxqjk07l5uhcibc6"
+  },
+  {
+    "question": "Why my MIS strategy didn't trigger post 3.20 pm?",
+    "original_url": "https://help.streak.tech/v9z15qqr7lcdikfzw9cts8mv"
+  },
+  {
+    "question": "Why do scanner results sometimes show stocks that currently do not match the configured % change condition?",
+    "original_url": "https://help.streak.tech/sdaoxgi4p6ix5x3nnyjgy7pj"
+  },
+  {
+    "question": "How does Multi-Timeframe (MTF) scanning work?",
+    "original_url": "https://help.streak.tech/i2q46087w17j03i10lcub09w"
+  },
+  {
+    "question": "Can I create a scanner using only a higher timeframe?",
+    "original_url": "https://help.streak.tech/r2t19xgppw7t8qid2hk854a9"
+  },
+  {
+    "question": "How many positions I can deploy on the Streak platform?",
+    "original_url": "https://help.streak.tech/n20koudvfiv6unhc2qted9uf"
+  },
+  {
+    "question": "What is the combined stop loss and target profit feature?",
+    "original_url": "https://help.streak.tech/v70f16wex8t3r3l7tij5k2b1"
+  },
+  {
+    "question": "Does Streak support virtual trading ?",
+    "original_url": "https://help.streak.tech/t5pcwnnhfe8hrh7cdthd2984"
+  },
+  {
+    "question": "Which browser does Streak work best on?",
+    "original_url": "https://help.streak.tech/dfzwhqnyk5kblnrzwy0292k1"
+  },
+  {
+    "question": "What does \"Live\" image on dashboard indicate?",
+    "original_url": "https://help.streak.tech/algc75f86kmz61vy2wiexdc5"
+  },
+  {
+    "question": "What does ATM, ATM 1 and ATM -1 in ATM based strike selection denotes?",
+    "original_url": "https://help.streak.tech/teot30k90e9qlbyagdw4b80s"
+  },
+  {
+    "question": "I only want to scan a single timeframe. Do I need MTF?",
+    "original_url": "https://help.streak.tech/mjhzk26uwy2pmwdhj536r8m1"
+  },
+  {
+    "question": "Why doesn't the scanner return results for EMA(50) on the Monthly timeframe in MTF mode?",
+    "original_url": "https://help.streak.tech/m59fl457tk69kfgrne4guyxh"
+  },
+  {
+    "question": "Why does increasing the EMA period affect scanner results on higher timeframes?",
+    "original_url": "https://help.streak.tech/dhtto3xxaeeznbkfjmf8tygn"
+  },
+  {
+    "question": "How does Streak evaluate Weekly Timeframe conditions in MTF?",
+    "original_url": "https://help.streak.tech/s0z62rroc7w2y2cf8goicku3"
+  },
+  {
+    "question": "Will Streak monitor the Target Profit for a partially filled order?",
+    "original_url": "https://help.streak.tech/sjo49n4oc8rwldbqky97svxm"
+  },
+  {
+    "question": "Why are Target Profit and Stop Loss not monitored for partially filled orders?",
+    "original_url": "https://help.streak.tech/lvfdz7y6li6q37v3eepmcnmb"
+  },
+  {
+    "question": "Is Kite Connect required for Streak?",
+    "original_url": "https://help.streak.tech/cmv2zq3m8c9jk2mourpsbtqy"
+  },
+  {
+    "question": "Do I need separate trading credentials for Streak?",
+    "original_url": "https://help.streak.tech/tug2ls7sv00f01era34x4f6k"
+  },
+  {
+    "question": "What is the backtest square-off time for F&O stocks?",
+    "original_url": "https://help.streak.tech/hzf1m5g2hi1mkxbtc1ehj838"
+  },
+  {
+    "question": "What is the backtest square-off time for Futures contracts?",
+    "original_url": "https://help.streak.tech/yrioxa1d9cjf5qu41f86hcja"
+  },
+  {
+    "question": "Does the backtest square-off time depend on the instrument?",
+    "original_url": "https://help.streak.tech/ejnu7smyka178b65wmpkbjpk"
+  },
+  {
+    "question": "Why is the square-off time set at 2:15 PM for the 1-hour timeframe for F&O stocks?",
+    "original_url": "https://help.streak.tech/aq43z20dypj4jhzedxtsv4bb"
+  }
+]

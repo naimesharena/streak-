@@ -1,0 +1,8 @@
+# never commit your login or your downloaded copy
+token.json
+cookies.txt
+*.cookies.txt
+mirror/
+mirror-after-login/
+__pycache__/
+*.pyc
