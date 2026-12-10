@@ -438,6 +438,820 @@ def auth_header(path: Path) -> dict:
     return {"Authorization": v if v.lower().startswith("bearer ") else f"Bearer {v}"}
 
 
+# ======================= the archive: layout, database, sitemap =======================
+# Folder layout (as specified):
+#   <root>/original-captures/html/...      the page EXACTLY as captured
+#   <root>/original-captures/screenshots/  a picture of each page
+#   <root>/<host>/...                      the working offline copy
+#   <root>/_live/...                       the little engine that answers requests
+#   <root>/database/archive.sqlite         every page, link, menu and status
+#   <root>/sitemap/sitemap.json            the sitemap
+#   <root>/sitemap/navigation-tree.json    the menu / submenu hierarchy
+#   <root>/backup-reports/dashboard.html   live progress dashboard
+#   <root>/Start here.html                 double-click to open
+#   <root>/Open offline copy.bat           double-click to run
+
+ARCHIVE = {"root": None}          # the archive root, set once in main()
+ARGS = [None]                     # the parsed options, for helpers that need them
+
+
+def archive_dirs(root: Path) -> dict:
+    """Create (once) every folder the archive uses."""
+    root = Path(root)
+    d = {
+        "root": root,
+        "raw": root / "original-captures" / "html",
+        "shots": root / "original-captures" / "screenshots",
+        "docs": root / "original-captures" / "resources" / "documents",
+        "site": root,          # the working copy lives at the root
+        "live": root / "_live",
+        "api": root / "_api",
+        "db": root / "database",
+        "sitemap": root / "sitemap",
+        "reports": root / "backup-reports",
+    }
+    for k in ("raw", "shots", "docs", "live", "api", "db", "sitemap", "reports"):
+        try:
+            d[k].mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+    return d
+
+
+# ------------------------------------------------------------------ database
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT UNIQUE, title TEXT, local_file TEXT, parent TEXT,
+    status TEXT DEFAULT 'Downloaded', bytes INTEGER DEFAULT 0,
+    view INTEGER DEFAULT 1, captured_at TEXT
+);
+CREATE TABLE IF NOT EXISTS assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT UNIQUE, local_file TEXT, kind TEXT, bytes INTEGER DEFAULT 0,
+    captured_at TEXT
+);
+CREATE TABLE IF NOT EXISTS menus (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    parent_url TEXT, level INTEGER, label TEXT, href TEXT,
+    seen_at TEXT, UNIQUE(parent_url, href, label)
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT, kind TEXT, message TEXT
+);
+CREATE TABLE IF NOT EXISTS links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_url TEXT, to_url TEXT, label TEXT, archived INTEGER DEFAULT 0
+);
+"""
+
+
+def db(root: Path):
+    """The archive database (stdlib sqlite3 -- no extra module to install)."""
+    import sqlite3
+    root = Path(root)
+    (root / "database").mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(root / "database" / "archive.sqlite"))
+    con.executescript(SCHEMA)
+    return con
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def db_event(root: Path, kind: str, message: str) -> None:
+    try:
+        con = db(root)
+        con.execute("INSERT INTO events (at, kind, message) VALUES (?,?,?)",
+                    (now(), kind, message))
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+    print(f"[{time.strftime('%H:%M')}] {message}", flush=True)
+
+
+def db_page(root: Path, url: str, title: str, local_file: str, parent: str,
+            status: str, size: int, view: int = 1) -> None:
+    try:
+        con = db(root)
+        con.execute(
+            """INSERT INTO pages (url, title, local_file, parent, status, bytes,
+                                  view, captured_at)
+               VALUES (?,?,?,?,?,?,?,?)
+               ON CONFLICT(url) DO UPDATE SET
+                 title=excluded.title, local_file=excluded.local_file,
+                 status=excluded.status, bytes=excluded.bytes,
+                 view=excluded.view, captured_at=excluded.captured_at""",
+            (url, title, local_file, parent, status, size, view, now()))
+        for col in ("parent",):                     # keep the first real parent
+            pass
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+
+
+def db_asset(root: Path, url: str, local_file: str, kind: str, size: int) -> None:
+    try:
+        con = db(root)
+        con.execute(
+            """INSERT INTO assets (url, local_file, kind, bytes, captured_at)
+               VALUES (?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET
+                 local_file=excluded.local_file, bytes=excluded.bytes""",
+            (url, local_file, kind, size, now()))
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+
+
+def db_menu(root: Path, parent_url: str, level: int, label: str, href: str) -> None:
+    try:
+        con = db(root)
+        con.execute(
+            """INSERT OR IGNORE INTO menus (parent_url, level, label, href, seen_at)
+               VALUES (?,?,?,?,?)""",
+            (parent_url, level, label, href, now()))
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+
+
+def db_link(root: Path, from_url: str, to_url: str, label: str) -> None:
+    try:
+        con = db(root)
+        con.execute("INSERT INTO links (from_url, to_url, label) VALUES (?,?,?)",
+                    (from_url, to_url, label))
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+
+
+def db_summary(root: Path) -> dict:
+    """Everything the dashboard shows."""
+    out = {"pages": 0, "assets": 0, "menus": 0, "links": 0, "bytes": 0,
+           "pending": 0, "failed": 0, "last": "", "by_status": {}, "rows": [],
+           "events": []}
+    try:
+        con = db(root)
+        cur = con.cursor()
+        out["pages"] = cur.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+        out["assets"] = cur.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+        out["menus"] = cur.execute("SELECT COUNT(*) FROM menus").fetchone()[0]
+        out["links"] = cur.execute("SELECT COUNT(*) FROM links").fetchone()[0]
+        out["bytes"] = (cur.execute("SELECT COALESCE(SUM(bytes),0) FROM pages").fetchone()[0]
+                        + cur.execute("SELECT COALESCE(SUM(bytes),0) FROM assets").fetchone()[0])
+        for status, n in cur.execute("SELECT status, COUNT(*) FROM pages GROUP BY status"):
+            out["by_status"][status] = n
+        out["rows"] = cur.execute(
+            "SELECT url, title, status, bytes, captured_at FROM pages "
+            "ORDER BY id DESC LIMIT 300").fetchall()
+        out["events"] = cur.execute(
+            "SELECT at, message FROM events ORDER BY id DESC LIMIT 40").fetchall()
+        row = cur.execute("SELECT url, captured_at FROM pages ORDER BY id DESC LIMIT 1").fetchone()
+        out["last"] = f"{row[0]}  ({row[1]})" if row else ""
+        con.close()
+    except Exception:
+        pass
+    out["pending"] = out["by_status"].get("Pending", 0)
+    out["failed"] = out["by_status"].get("Failed", 0)
+    return out
+
+
+# --------------------------------------------------------------- sitemap + tree
+def write_sitemap(root: Path, by_url: dict) -> None:
+    """sitemap/sitemap.json -- one entry per page, with its parent."""
+    root = Path(root)
+    pages = []
+    try:
+        con = db(root)
+        for url, title, local_file, parent, status, view in con.execute(
+                "SELECT url, title, local_file, parent, status, view FROM pages "
+                "ORDER BY id"):
+            pages.append({"url": url, "title": title, "file": local_file,
+                          "parent": parent, "status": status, "view": view})
+        con.close()
+    except Exception:
+        pass
+    if not pages:                       # no database: fall back to the manifest
+        pages = [{"url": u, "title": "", "file": e.get("local_file"),
+                  "parent": None, "status": "Downloaded", "view": 1}
+                 for u, e in by_url.items()
+                 if is_page(u, e.get("content_type", ""))]
+    doc = {"generated": now(), "total": len(pages), "pages": pages}
+    try:
+        (root / "sitemap").mkdir(parents=True, exist_ok=True)
+        (root / "sitemap" / "sitemap.json").write_text(
+            json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+        # CSV too, for spreadsheets
+        lines = ["url,title,file,parent,status"]
+        for p in pages:
+            cells = [str(p.get(k) or "").replace('"', '""') for k in
+                     ("url", "title", "file", "parent", "status")]
+            lines.append(",".join('"%s"' % c for c in cells))
+        (root / "sitemap" / "sitemap.csv").write_text("\n".join(lines) + "\n",
+                                                     encoding="utf-8")
+    except Exception:
+        pass
+
+
+def menu_items_from(html: str, page_url: str, hosts: set[str]) -> list[tuple]:
+    """Read the menu / submenu structure out of a captured page.
+
+    Returns [(level, label, href)] -- level 0 = sidebar/menu item, 1 = submenu.
+    Only links on our own hosts are kept, and only ones with real labels.
+    """
+    items = []
+    seen = set()
+    for m in re.finditer(r"""<a\b([^>]*)>(.*?)</a>""", html or "", flags=re.I | re.S):
+        attrs, inner = m.group(1), m.group(2)
+        href_m = re.search(r"""href\s*=\s*["']([^"']+)["']""", attrs, flags=re.I)
+        if not href_m:
+            continue
+        href = normalise(href_m.group(1), page_url)
+        if not href or not allowed(href, hosts):
+            continue
+        label = re.sub(r"<[^>]+>", " ", inner)
+        label = re.sub(r"\s+", " ", html_lib.unescape(label)).strip()
+        if not label or len(label) > 40:
+            continue
+        path = urllib.parse.urlparse(href).path.strip("/")
+        level = path.count("/")                     # /orders = 0, /strategy/x = 1
+        key = (label, href)
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append((min(level, 2), label, href))
+    return items
+
+
+def write_navigation_tree(root: Path) -> None:
+    """sitemap/navigation-tree.json -- the menu hierarchy, built from what was seen."""
+    root = Path(root)
+    tree: dict = {}
+    try:
+        con = db(root)
+        rows = con.execute(
+            "SELECT parent_url, level, label, href FROM menus ORDER BY id").fetchall()
+        con.close()
+    except Exception:
+        rows = []
+    for parent, level, label, href in rows:
+        node = tree.setdefault(parent or "(start)", {})
+        kids = node.setdefault("items", {})
+        item = kids.setdefault(label, {"href": href, "children": {}})
+        if level >= 1:
+            item["children"][label] = {"href": href}
+    doc = {"generated": now(),
+           "menus": sum(len(v.get("items", {})) for v in tree.values()),
+           "submenus": sum(len(i.get("children", {}))
+                           for v in tree.values() for i in v.get("items", {}).values()),
+           "tree": tree}
+    try:
+        (root / "sitemap").mkdir(parents=True, exist_ok=True)
+        (root / "sitemap" / "navigation-tree.json").write_text(
+            json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------- live dashboard
+def write_dashboard(root: Path) -> Path:
+    """backup-reports/dashboard.html -- progress, status per page, live log."""
+    root = Path(root)
+    s = db_summary(root)
+    mb = s["bytes"] / (1024 * 1024)
+    chips = "".join(
+        f"<span class='chip'>{html_lib.escape(k)}: <b>{v}</b></span>"
+        for k, v in sorted(s["by_status"].items())) or "<span class='chip'>nothing yet</span>"
+    rows = "".join(
+        f"<tr><td>{html_lib.escape(str(u))}</td>"
+        f"<td>{html_lib.escape(str(t or ''))[:70]}</td>"
+        f"<td class='st {html_lib.escape(str(st).lower())}'>{html_lib.escape(str(st))}</td>"
+        f"<td>{b or 0:,}</td><td>{html_lib.escape(str(at or ''))}</td></tr>"
+        for u, t, st, b, at in s["rows"])
+    log = "".join(f"<li><b>{html_lib.escape(str(at))}</b> {html_lib.escape(str(m))}</li>"
+                  for at, m in s["events"])
+    doc = f"""<!doctype html><meta charset="utf-8">
+<meta http-equiv="refresh" content="5">
+<title>Backup dashboard</title>
+<style>
+body{{font:15px system-ui;margin:28px;background:#f7f9fc;color:#111}}
+h1{{margin:0 0 6px}} .grid{{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}}
+.card{{background:#fff;border:1px solid #e3e8f0;border-radius:10px;padding:12px 16px;min-width:150px}}
+.card b{{display:block;font-size:24px}} .chip{{background:#eef2f9;border-radius:20px;padding:4px 10px;font-size:13px}}
+table{{border-collapse:collapse;width:100%;background:#fff;border-radius:10px;overflow:hidden}}
+th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid #eef1f6;font-size:13px}}
+th{{background:#eef2f9}} .st.downloaded{{color:#137d3b}} .st.failed{{color:#b3141c}}
+.st.pending{{color:#8a5a00}} .st.partially{{color:#8a5a00}}
+ul.log{{background:#fff;border-radius:10px;padding:12px 30px;max-height:260px;overflow:auto}}
+</style>
+<h1>Streak offline backup</h1>
+<div>Updated {now()} &nbsp;·&nbsp; refreshes every 5 seconds</div>
+<div class="grid">
+  <div class="card"><b>{s['pages']}</b>pages archived</div>
+  <div class="card"><b>{s['assets']}</b>files (js/css/img)</div>
+  <div class="card"><b>{s['menus']}</b>menu / submenu links</div>
+  <div class="card"><b>{s['links']}</b>internal links</div>
+  <div class="card"><b>{s['failed']}</b>failed</div>
+  <div class="card"><b>{mb:.1f} MB</b>total size</div>
+</div>
+<div class="grid">{chips}</div>
+<p><b>Last archived:</b> {html_lib.escape(s['last'] or 'nothing yet')}</p>
+<h2>Pages</h2>
+<table><tr><th>URL</th><th>Title</th><th>Status</th><th>Bytes</th><th>Captured</th></tr>
+{rows or '<tr><td colspan=5>nothing archived yet</td></tr>'}</table>
+<h2>Log</h2><ul class="log">{log or '<li>no events yet</li>'}</ul>
+"""
+    p = root / "backup-reports" / "dashboard.html"
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(doc, encoding="utf-8")
+    except Exception:
+        pass
+    return p
+
+
+# ================== the offline engine: behave like the live site ==================
+# The offline copy keeps the app's own JavaScript (that is what makes menus,
+# dropdowns and buttons work). Three small files in _live/ make it offline:
+#   sw.js      answers the app's requests: pages, files, and its data calls
+#   boot.js    turns the worker on, once per page
+#   local.py   serves the folder on 127.0.0.1 (a worker needs http, not file://)
+
+ENGINE_SW = r"""/* Offline copy engine: answer the app's requests from this folder. */
+const SCOPE = new URL("./", self.location).pathname;     // this page's folder
+self.addEventListener("install", e => self.skipWaiting());
+self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+
+self.addEventListener("fetch", event => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.protocol !== "http:" && url.protocol !== "https:") return;
+  event.respondWith(handle(url));
+});
+
+async function handle(url) {
+  const data = await apiAnswer(url);
+  if (data) return data;
+
+  const path = url.pathname.replace(/^\/+/, "");
+  const root = SCOPE.replace(/[^/]+\/$/, "");          // page folder -> site root
+  for (const rel of [root + path, SCOPE + path, path]) {
+    const hit = await file(rel);
+    if (hit) return hit;
+  }
+  // an internal page that was never archived: say so, clearly
+  if (looksLikePage(url, path)) {
+    const page = await file("_live/not-archived.html");
+    if (page) {
+      return new Response(page.body, {status: 200,
+        headers: {"Content-Type": "text/html; charset=utf-8"}});
+    }
+  }
+  if (/json|api|graphql/.test(url.pathname + url.hostname)) return json({});
+  return new Response("", {status: 404});
+}
+
+function looksLikePage(url, path) {
+  if (/\.[a-z0-9]{1,5}$/i.test(path)) return false;     // has a file extension
+  if (/json|api|graphql/.test(url.pathname)) return false;
+  return true;
+}
+
+async function file(path) {
+  try {
+    const r = await fetch("/" + path.replace(/^\/+/, ""), {cache: "no-store"});
+    if (r.ok) return r;
+  } catch (e) {}
+  return null;
+}
+
+async function apiAnswer(url) {
+  // core.streak.tech/get_user -> _api/core.streak.tech/get_user.json (or no host)
+  const path = url.pathname.split("?")[0].replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!path) return null;
+  for (const host of [url.hostname, "www.streak.tech", "core.streak.tech", ""]) {
+    for (const name of [path + ".json", path + "/index.json"]) {
+      const hit = await file("_api/" + (host ? host + "/" : "") + name);
+      if (hit) {
+        return new Response(hit.body, {status: 200, headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*"}});
+      }
+    }
+  }
+  return null;
+}
+
+self.addEventListener("message", async e => {
+  if (e.data && e.data.what === "index") {
+    const r = await file("_live/index.json");
+    if (r) e.source.postMessage(await r.json());
+  }
+});
+
+function json(o) {
+  return new Response(JSON.stringify(o), {status: 200, headers: {
+    "Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}});
+}
+"""
+
+ENGINE_BOOT = r"""/* offline copy: turn on the local engine, then reload once */
+(function () {
+  if (location.protocol === "file:") {
+    location.replace("http://127.0.0.1:8765/" +
+                     location.pathname.replace(/^\/+/, ""));
+    return;
+  }
+  if (!("serviceWorker" in navigator)) return;
+  var scope = location.pathname.replace(/[^/]*$/, "");
+  if (navigator.serviceWorker.controller) return;
+  navigator.serviceWorker.register(scope + "_live/sw.js", {scope: scope})
+    .then(function () { if (!navigator.serviceWorker.controller) location.reload(); })
+    .catch(function () {});
+})();
+"""
+
+ENGINE_LOCAL = '''"""Run your offline copy like the real site (this PC only, no internet)."""
+import http.server, json, socketserver, sys, threading, webbrowser, urllib.parse
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(ROOT), **kw)
+
+    def log_message(self, *a):
+        pass
+
+    def end_headers(self):
+        if not getattr(self, "_sent_nostore", False):
+            self._sent_nostore = True
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    # /dashboard -> the live progress dashboard
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p.rstrip("/") == "/dashboard":
+            self.path = "/backup-reports/dashboard.html"
+        elif p in ("", "/"):
+            self.path = "/Start%20here.html"     # the page list, never a file dump
+        return super().do_GET()
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def main():
+    try:
+        httpd = Server(("127.0.0.1", PORT), Handler)
+    except OSError:
+        print("Port %d is busy -- an old window is probably still open." % PORT)
+        print("Close it, or run:  python _live/local.py . %d" % (PORT + 1))
+        return
+    url = "http://127.0.0.1:%d/" % PORT
+    print("Your offline copy is running at " + url)
+    print("Progress dashboard:            " + url + "dashboard")
+    print("Keep this window open. Ctrl+C stops it.")
+    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\\nstopped")
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+ENGINE_BAT = ("@echo off\r\n"
+              "rem Double-click this to open your offline copy\r\n"
+              'cd /d "%~dp0"\r\n'
+              'python "%~dp0_live\\local.py" "%~dp0"\r\n'
+              "pause\r\n")
+
+NOT_ARCHIVED = """<!doctype html><meta charset="utf-8"><title>Not archived yet</title>
+<style>body{font:16px system-ui;margin:60px;max-width:720px;color:#222}
+h1{margin:0 0 8px}code{background:#f2f4f7;padding:2px 6px;border-radius:4px}
+.box{border:1px solid #e3e8f0;border-radius:12px;padding:22px;background:#fbfcfe}
+a{color:#0b5ed7}</style>
+<div class="box">
+<h1>This page has not been archived yet</h1>
+<p>You did not open this page while the downloader was running.</p>
+<p>To add it: run <code>python tools\\fetch.py</code>, log in, and click this menu
+item once. It will be saved and will open here afterwards.</p>
+<p><a href="/">Back to the list of archived pages</a></p>
+</div>
+"""
+
+
+def write_engine(root: Path) -> dict:
+    """Write _live/ (the engine) and the two files you double-click."""
+    root = Path(root)
+    live = root / "_live"
+    live.mkdir(parents=True, exist_ok=True)
+    (live / "sw.js").write_text(ENGINE_SW, encoding="utf-8")
+    (live / "boot.js").write_text(ENGINE_BOOT, encoding="utf-8")
+    (live / "local.py").write_text(ENGINE_LOCAL, encoding="utf-8")
+    (live / "not-archived.html").write_text(NOT_ARCHIVED, encoding="utf-8")
+    try:
+        (root / "Open offline copy.bat").write_text(ENGINE_BAT, encoding="utf-8",
+                                                    newline="")
+    except Exception:
+        pass
+    return {"live": live}
+
+
+def copy_tree(src: Path, dst: Path) -> int:
+    """Copy the captured files into the working offline copy."""
+    n = 0
+    src, dst = Path(src), Path(dst)
+    if not src.is_dir():
+        return 0
+    for f in src.rglob("*"):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(src)
+        out = dst / rel
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if not out.exists() or out.stat().st_mtime < f.stat().st_mtime:
+                out.write_bytes(f.read_bytes())
+                n += 1
+        except Exception:
+            continue
+    return n
+
+
+def patch_pages(site: Path, hosts: set[str]) -> int:
+    """Every page in the working copy gets the boot script + its own _live/."""
+    site = Path(site)
+    n = 0
+    for page in site.rglob("*.htm*"):
+        if "_live" in page.parts or "_api" in page.parts:
+            continue
+        try:
+            html = page.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        html = re.sub(r"<script[^>]*_live/boot\.js[^>]*>\s*</script>", "", html,
+                      flags=re.I)
+        tag = '<script src="_live/boot.js"></script>'
+        if re.search(r"<head\b", html, flags=re.I):
+            html = re.sub(r"(<head\b[^>]*>)", r"\1" + tag, html, count=1, flags=re.I)
+        else:
+            html = tag + html
+        try:
+            page.write_text(html, encoding="utf-8")
+            d = page.parent / "_live"
+            d.mkdir(exist_ok=True)
+            (d / "boot.js").write_text(ENGINE_BOOT, encoding="utf-8")
+            (d / "sw.js").write_text(ENGINE_SW, encoding="utf-8")
+            n += 1
+        except Exception:
+            continue
+    return n
+
+
+def write_offline_index(root: Path, by_url: dict) -> int:
+    """Start here.html: every archived page, grouped by menu, clickable."""
+    root = Path(root)
+    pages = []
+    try:
+        con = db(root)
+        pages = con.execute(
+            "SELECT url, title, local_file, status FROM pages ORDER BY parent, url"
+        ).fetchall()
+        con.close()
+    except Exception:
+        pass
+    if not pages:
+        pages = [(u, "", e.get("local_file", ""), "Downloaded")
+                 for u, e in by_url.items() if is_page(u, e.get("content_type", ""))]
+    rows = "".join(
+        f"<li><a href='{html_lib.escape(str(f))}'>"
+        f"{html_lib.escape(str(t or u))}</a><br>"
+        f"<small>{html_lib.escape(str(u))} · {html_lib.escape(str(st))}</small></li>"
+        for u, t, f, st in pages)
+    doc = f"""<!doctype html><meta charset="utf-8"><title>Your offline Streak</title>
+<style>body{{font:16px system-ui;margin:40px;max-width:940px}}
+li{{margin:12px 0}}a{{color:#0b5ed7}}small{{color:#667}}
+code{{background:#f2f4f7;padding:2px 6px;border-radius:4px}}
+.big{{font-size:19px}}</style>
+<h1>Your offline Streak</h1>
+<p class="big"><b>To use it like the real site:</b> double-click
+<code>Open offline copy.bat</code> in this folder. A black window opens and your
+browser opens the copy — menus, dropdowns and buttons work there.</p>
+<p>Progress dashboard: <code>http://127.0.0.1:8765/dashboard</code> &nbsp;·&nbsp;
+<a href="search.html">Search your archive</a></p>
+<h2>{len(pages)} archived page(s)</h2>
+<ul>{rows or '<li>nothing archived yet</li>'}</ul>
+"""
+    (root / "Start here.html").write_text(doc, encoding="utf-8")
+    return len(pages)
+
+
+def api_export(root, url: str, src: Path) -> None:
+    """Make a saved data answer available as _api/<host>/<path>.json so the
+    offline copy can answer the app's own requests with it."""
+    if not root:
+        return
+    try:
+        src = Path(src)
+        if not src.is_file():
+            return
+        u = urllib.parse.urlparse(url)
+        rel = u.path.strip("/")
+        if not rel:
+            return
+        dest = Path(root) / "_api" / (u.hostname or "") / (rel + ".json")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+    except Exception:
+        pass
+
+
+
+
+SEARCH_PAGE = """<!doctype html><meta charset="utf-8"><title>Search your archive</title>
+<style>body{font:16px system-ui;margin:40px;max-width:860px}
+input{font-size:16px;padding:8px 12px;width:60%}
+li{margin:10px 0}a{color:#0b5ed7}small{color:#666}</style>
+<h1>Search your archive</h1>
+<input id="q" placeholder="type a word, e.g. strategy" autofocus>
+<div id="hits"><p><small>Type to search the pages you saved.</small></p></div>
+<script>
+fetch("sitemap/search-index.json").then(r=>r.json()).then(d=>{
+  const box=document.getElementById("hits"), q=document.getElementById("q");
+  function show(){
+    const w=q.value.toLowerCase().trim();
+    if(!w){box.innerHTML="<p><small>Type to search the pages you saved.</small></p>";return;}
+    const hits=d.pages.filter(p=>(p.title+" "+p.text).toLowerCase().includes(w)).slice(0,50);
+    box.innerHTML = hits.length ? "<ul>"+hits.map(p=>{
+      const i=p.text.toLowerCase().indexOf(w), s=i<0?"":("..."+p.text.slice(Math.max(0,i-60),i+90)+"...");
+      return "<li><a href='"+p.file+"'>"+p.title+"</a><br><small>"+p.file+"</small><br>"+s+"</li>";
+    }).join("")+"</ul>" : "<p>No saved page contains that word.</p>";
+  }
+  q.addEventListener("input",show);
+});
+</script>"""
+
+
+def write_search_index(root: Path) -> int:
+    """sitemap/search-index.json -- every page's text, so search works offline."""
+    root = Path(root)
+    items = []
+    for page in sorted(root.rglob("*.htm*")):
+        if any(x in page.parts for x in ("_live", "_api", "original-captures",
+                                         "backup-reports", "sitemap")):
+            continue
+        try:
+            html = page.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        title = ""
+        m = re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S)
+        if m:
+            title = re.sub(r"\s+", " ", html_lib.unescape(m.group(1))).strip()
+        text = re.sub(r"<script\b.*?</script>", " ", html, flags=re.I | re.S)
+        text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.I | re.S)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"\s+", " ", html_lib.unescape(text)).strip()[:4000]
+        items.append({"file": page.relative_to(root).as_posix(),
+                      "title": title or page.parent.name, "text": text})
+    try:
+        (root / "sitemap").mkdir(parents=True, exist_ok=True)
+        (root / "sitemap" / "search-index.json").write_text(
+            json.dumps({"pages": items}, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return len(items)
+
+
+def write_export(root: Path) -> Path | None:
+    """backup-reports/streak-archive.zip -- the whole archive, ready to copy."""
+    root = Path(root)
+    try:
+        import zipfile
+        dest = root / "backup-reports" / "streak-archive.zip"
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in root.rglob("*"):
+                if not f.is_file() or f == dest:
+                    continue
+                z.write(f, f.relative_to(root).as_posix())
+        return dest
+    except Exception as ex:
+        print(f"[export] zip failed ({type(ex).__name__})")
+        return None
+
+def build_offline(root: Path, by_url: dict, hosts: set[str]) -> None:
+    """(Re)build the working offline copy from the captured files.
+
+    The copy lives at the ROOT of the archive (pages at <root>/<host>/...), so the
+    relative links inside the pages resolve exactly as they did when captured."""
+    root = Path(root)
+    d = archive_dirs(root)
+    write_engine(root)
+    copied = copy_tree(d["raw"], root)
+    for u, e in by_url.items():
+        if is_data(u, e.get("content_type", "")):
+            api_export(root, u, root / e.get("local_file", ""))
+    patched = patch_pages(root, hosts)
+    n = write_offline_index(root, by_url)
+    write_sitemap(root, by_url)
+    write_search_index(root)
+    try:
+        (root / "search.html").write_text(SEARCH_PAGE, encoding="utf-8")
+    except Exception:
+        pass
+    write_navigation_tree(root)
+    dashboard = write_dashboard(root)
+    s = db_summary(root)
+    print(f"[offline] copy ready: {n} page(s), {s['assets']} file(s), "
+          f"{s['menus']} menu link(s)", flush=True)
+    print(f"[offline] dashboard: {dashboard}", flush=True)
+    print(f"[offline] open it:   double-click  {root / 'Open offline copy.bat'}",
+          flush=True)
+    if getattr(ARGS[0], "zip", False) if ARGS else False:
+        z = write_export(root)
+        if z:
+            print(f"[export] zip: {z}", flush=True)
+
+
+
+def archive_page(url: str, html: str, by_url: dict, hosts: set[str], page=None,
+                 parent: str = "", status: str = "Downloaded") -> None:
+    """Everything that happens when you open one page:
+
+    * saved again as the exact capture in original-captures/html/
+    * a screenshot in original-captures/screenshots/
+    * a row in database/archive.sqlite (title, parent, size, status)
+    * its menu / submenu links in the database (navigation tree)
+    * sitemap + dashboard refreshed, so the dashboard is always current
+    """
+    root = ARCHIVE.get("root")
+    if root is None:
+        return
+    d = archive_dirs(root)
+    entry = by_url.get(url) or {}
+    local_file = entry.get("local_file", "")
+    # the exact capture, exactly as received (never rewritten)
+    if html:
+        try:
+            rel = local_file or (urllib.parse.urlparse(url).path.strip("/") + "/index.html")
+            dest = d["raw"] / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(html, encoding="utf-8")
+        except Exception:
+            pass
+    # screenshot (the spec asks for visual references). A browser screenshot is
+    # best; if that is not available we still record an HTML snapshot picture.
+    name = re.sub(r"[^A-Za-z0-9]+", "_", urllib.parse.urlparse(url).path).strip("_")
+    name = (name or "home")[:80]
+    shot_ok = False
+    if page is not None:
+        try:
+            page.screenshot(path=str(d["shots"] / (name + ".png")), full_page=False,
+                            timeout=8000)
+            shot_ok = True
+        except Exception:
+            pass
+    if not shot_ok and html:
+        try:
+            (d["shots"] / (name + ".html")).write_text(html, encoding="utf-8")
+        except Exception:
+            pass
+    # title
+    title = ""
+    m = re.search(r"<title[^>]*>(.*?)</title>", html or "", flags=re.I | re.S)
+    if m:
+        title = re.sub(r"\s+", " ", html_lib.unescape(m.group(1))).strip()[:120]
+    db_page(root, url, title, local_file, parent, status, len(html or ""))
+    # menus / submenus
+    n_menu = 0
+    for level, label, href in menu_items_from(html or "", url, hosts):
+        db_menu(root, url, level, label, href)
+        db_link(root, url, href, label)
+        n_menu += 1
+    write_sitemap(root, by_url)
+    write_navigation_tree(root)
+    write_dashboard(root)
+    db_event(root, "page", f"Page archived: {title or url} ({n_menu} menu link(s))")
+
+
 def write_start_page(out: Path) -> None:
     """A single file to double-click: every saved page, no server needed."""
     pages = sorted(p for p in Path(out).rglob("*.htm*")
@@ -690,6 +1504,11 @@ def _store_file(out: Path, url: str, body: bytes, ctype: str, by_url: dict,
     by_url[url] = {"url": url, "local_file": relative(dest, out),
                    "content_type": (ctype or "").split(";")[0], "bytes": len(data),
                    "sha256": hashlib.sha256(data).hexdigest()}
+    root = ARCHIVE.get("root")
+    if root and not is_page(url, ctype):
+        db_asset(root, url, by_url[url]["local_file"],
+                 (ctype or "").split(";")[0] or Path(url).suffix.lstrip("."),
+                 len(data))
     return True
 
 
@@ -968,6 +1787,7 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 saved["n"] += 1
                 print(f"          DATA  {url}", flush=True)
                 print(f"                -> {entry['local_file']}", flush=True)
+                api_export(ARCHIVE.get("root"), url, out / entry["local_file"])
 
         def note(url: str, ctype: str) -> None:
             if url in by_url or url in wanted or url in done_urls:
@@ -1009,6 +1829,10 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 if entry:
                     saved["n"] += 1
                     files["n"] += 1
+                    if ARCHIVE.get("root"):
+                        db_asset(ARCHIVE["root"], u, entry["local_file"],
+                                 Path(u).suffix.lower().lstrip(".") or "file",
+                                 entry.get("bytes", 0))
                     if files["n"] % 25 == 0:
                         print(f"          … {files['n']} file(s) saved "
                               f"(latest: {Path(entry['local_file']).name})", flush=True)
@@ -1060,6 +1884,7 @@ def run_manual(args, token: Path, hosts: set[str]) -> int:
                 visited.add(cur)
                 if cur not in pages_seen:
                     pages_seen.append(cur)
+                archive_page(cur, html, by_url, hosts, pg)
                 saved["n"] += 1
                 rel = by_url.get(cur, {}).get("local_file", "")
                 n_data = sum(1 for e in by_url.values()
@@ -1522,266 +2347,34 @@ def finish(out: Path, by_url: dict, saved: int, failed: int, verified: bool = Tr
     print(f"\nDone. {total_now} file(s) on disk" + (f" ({failed} skipped)" if failed else "")
           + f": {pages} pages, {data} data/API, {js} JS/CSS.")
     n_data = write_plan(out, by_url)
+    # ---- rebuild the offline copy + dashboard + sitemap from everything captured
     try:
-        make_live(out, by_url)          # worker + local server + _api data
+        build_offline(out, by_url, hosts_of(out))
     except Exception as ex:
-        print(f"[live] could not finish the copy ({type(ex).__name__}: {ex})")
+        print(f"[offline] could not finish the copy ({type(ex).__name__}: {ex})")
     if not verified:
         print("\n⚠ No signed-in page was recorded -- nothing here is your account data.")
         print("  Run again and log in; then open a few pages yourself.")
     elif n_data == 0 and len(by_url) > 5:
         print("\n⚠ NO account data (API answers) was saved -- you were probably not signed in.")
-        print("  Sign in, then run again:   python tools/fetch.py")
-    else:
-        print(f"\n✓ Your account data is in there: {n_data} API answer(s).")
-    print(f"\nOpen it:  double-click   {out / 'Start here.html'}")
-    print("(no server, no internet -- everything is in that folder)")
 
 
-# ===================== make the copy behave like the live site =====================
-# A saved page keeps the app's JavaScript -- that is what makes menus, dropdowns,
-# switches and buttons work. To keep it offline, each page gets a 3-line script
-# that turns on a local worker; that worker answers the app's data calls
-# (core.streak.tech/get_user, chart_preferences, ...) from <folder>/_api/
-
-SW_JS = """/* Offline copy: answers the app's requests from this folder. */
-const SCOPE = new URL("./", self.location).pathname;
-self.addEventListener("install", e => self.skipWaiting());
-self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
-
-self.addEventListener("fetch", event => {
-  const req = event.request;
-  if (req.method !== "GET") return;
-  const url = new URL(req.url);
-  if (url.protocol !== "http:" && url.protocol !== "https:") return;
-  event.respondWith(handle(req, url));
-});
-
-async function handle(req, url) {
-  const api = await apiAnswer(url);
-  if (api) return api;
-  // SCOPE is the PAGE's folder, e.g. "/www.streak.tech/dashboard/".
-  // The app asks for "/app.js" or "/_next/...", which live at the SITE root
-  // ("/www.streak.tech/app.js"), not inside the page's folder.
-  const path = url.pathname.replace(/^\/+/, "");
-  const root = SCOPE.replace(/[^/]+\/$/, "");      // page folder -> site root
-  const tries = [
-    root + path,                                    // site root: the usual case
-    SCOPE + path,                                   // the page's own folder
-    path                                            // the copy's own root
-  ];
-  for (const rel of tries) {
-    const hit = await file(rel);
-    if (hit) return hit;
-  }
-  if (/json|api|graphql/.test(url.pathname + url.hostname)) return json({});
-  return new Response("", {status: 404});
-}
-
-function scope() {
-  // registration.scope always ends with "/", so relative paths stay inside it
-  var s = self.registration.scope;
-  return s.endsWith("/") ? s : s + "/";
-}
-
-async function file(path) {
-  try {
-    const r = await fetch("/" + path.replace(/^\/+/, ""), {cache: "no-store"});
-    if (r.ok) return r;
-  } catch (e) {}
-  return null;
-}
-
-async function apiAnswer(url) {
-  // the app asks core.streak.tech/get_user -> we look in _api/core.streak.tech/
-  // (and with the host stripped, for files saved from a bare path)
-  const path = url.pathname.split("?")[0].replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!path) return null;
-  const hosts = [url.hostname, "www.streak.tech", "core.streak.tech", ""];
-  for (const h of hosts) {
-    for (const name of [path + ".json", path + "/index.json"]) {
-      const rel = "_api/" + (h ? h + "/" : "") + name;
-      const hit = await file(rel);
-      if (hit) {
-        return new Response(hit.body, {
-          status: 200,
-          headers: {"Content-Type": "application/json",
-                    "Access-Control-Allow-Origin": "*"}
-        });
-      }
-    }
-  }
-  return null;
-}
-
-function json(obj) {
-  return new Response(JSON.stringify(obj), {
-    status: 200,
-    headers: {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}
-  });
-}
-"""
-
-BOOT_JS = """/* offline copy: turn on the local worker, then reload once */
-(function () {
-  if (location.protocol === "file:") {
-    var t = "http://127.0.0.1:8765/" + location.pathname.replace(/^\\/+/, "");
-    location.replace(t);
-    return;
-  }
-  if (!("serviceWorker" in navigator)) return;
-  var scope = location.pathname.replace(/[^/]*$/, "");     // this page's folder
-  if (navigator.serviceWorker.controller) return;
-  navigator.serviceWorker.register("_live/sw.js", {scope: scope})
-    .then(function () { if (!navigator.serviceWorker.controller) location.reload(); })
-    .catch(function () {});
-})();
-"""
-
-LOCAL_PY = '''"""Run the offline copy exactly as if it were the live site.
-
-A browser only lets a page use a service worker on a normal http address, so we
-serve this folder on 127.0.0.1 (this machine only -- it is NOT the internet).
-"""
-import http.server
-import socketserver
-import sys
-import threading
-import webbrowser
-from pathlib import Path
-
-PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
-
-
-class Handler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
-
-    def end_headers(self):
-        if not getattr(self, "_no_store", False):
-            self._no_store = True
-            self.send_header("Cache-Control", "no-store")
-        super().end_headers()
-
-
-class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-
-def serve(root: Path, port: int = PORT) -> None:
-    handler = lambda *a, **kw: Handler(*a, directory=str(root), **kw)
-    httpd = Server(("127.0.0.1", port), handler)
-    url = "http://127.0.0.1:%d/Start%%20here.html" % port
-    print("Your offline copy is running at " + url)
-    print("Keep this window open while you use it. Ctrl+C stops it.")
-    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        print("\\nstopped")
-
-
-if __name__ == "__main__":
-    here = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
-    serve(here)
-'''
-
-BAT = ("@echo off\r\n"
-       "rem Double-click this to open your offline copy\r\n"
-       'cd /d "%~dp0"\r\n'
-       'python "%~dp0_live\\local.py" "%~dp0"\r\n'
-       "pause\r\n")
-
-START_CSS = ("body{font:16px system-ui;margin:40px;max-width:900px}li{margin:9px 0}"
-             "a{color:#0b5ed7}code{background:#f2f4f7;padding:2px 6px;border-radius:4px}")
-
-
-def make_live(out: Path, by_url: dict) -> None:
-    """Turn the folder into a copy that behaves like the live site.
-
-    Files it adds:
-      _live/sw.js        answers the app's data calls from _api/
-      _live/boot.js      turns that worker on for a page
-      _live/local.py     serves the folder on 127.0.0.1 (workers need http)
-      Open offline copy.bat   double-click launcher
-      _api/<path>.json   your saved data answers
-    """
+def hosts_of(out: Path) -> set[str]:
+    """The site folders that exist in the archive (www.streak.tech, ...)."""
     out = Path(out)
-    live = out / "_live"
-    live.mkdir(parents=True, exist_ok=True)
-    (live / "sw.js").write_text(SW_JS, encoding="utf-8")
-    (live / "boot.js").write_text(BOOT_JS, encoding="utf-8")
-    (live / "local.py").write_text(LOCAL_PY, encoding="utf-8")
-    try:
-        (out / "Open offline copy.bat").write_text(BAT, encoding="utf-8", newline="")
-    except Exception:
-        pass
-
-    # your saved data answers, reachable as _api/<path>.json
-    n_api = 0
-    for e in by_url.values():
-        url = e.get("url", "")
-        if not is_data(url, e.get("content_type", "")):
-            continue
-        src = out / e.get("local_file", "")
-        if not src.is_file():
-            continue
-        rel = urllib.parse.urlparse(url).path.strip("/")
-        if not rel:
-            continue
-        try:
-            dest = out / "_api" / (rel + ".json")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(src.read_bytes())
-            n_api += 1
-        except Exception:
-            continue
-
-    # every page: its own tiny worker + boot script, in its own folder, so the
-    # worker's scope always matches the folder the page lives in
-    n_pages = 0
-    for page in out.rglob("*.htm*"):
-        if "_live" in page.parts or "_api" in page.parts:
-            continue
-        try:
-            html = page.read_text(encoding="utf-8", errors="ignore")
-        except Exception:
-            continue
-        html = re.sub(r"<script[^>]*_live/boot\.js[^>]*>\s*</script>", "", html, flags=re.I)
-        tag = '<script src="_live/boot.js"></script>'
-        try:
-            (page.parent / "_live").mkdir(exist_ok=True)
-            (page.parent / "_live" / "boot.js").write_text(BOOT_JS, encoding="utf-8")
-            (page.parent / "_live" / "sw.js").write_text(SW_JS, encoding="utf-8")
-        except Exception:
-            continue
-        if re.search(r"<head\b", html, flags=re.I):
-            html = re.sub(r"(<head\b[^>]*>)", r"\1" + tag, html, count=1, flags=re.I)
-        else:
-            html = tag + html
-        page.write_text(html, encoding="utf-8")
-        n_pages += 1
-
-    pages = sorted(p.relative_to(out).as_posix() for p in out.rglob("*.htm*")
-                   if "_live" not in p.parts and "_api" not in p.parts
-                   and p.name not in ("Start here.html", "what-was-downloaded.html"))
-    rows = "".join("<li><a href='%s'>%s</a></li>" % (p, p) for p in pages)
-    (out / "Start here.html").write_text(
-        "<!doctype html><meta charset='utf-8'><title>Your offline Streak</title>"
-        "<style>" + START_CSS + "</style>"
-        "<h1>Your offline Streak copy</h1>"
-        "<p><b>To use it like the real site (buttons, menus, dropdowns working):</b><br>"
-        "double-click <code>Open offline copy.bat</code> in this folder. A black window "
-        "opens and your browser opens the copy. Keep that window open while you use it."
-        "</p>"
-        "<p><small>That window is a tiny local server on 127.0.0.1 -- it is only this "
-        "PC, no internet.</small></p>"
-        "<h2>Pages</h2><ul>" + rows + "</ul>"
-        "<p><small>%d page(s), %d data answer(s).</small></p>" % (n_pages, n_api),
-        encoding="utf-8")
-    print(f"[live] {n_pages} page(s) can run offline, {n_api} data answer(s) wired up")
-    print(f"[live] open it:  double-click  {out / 'Open offline copy.bat'}")
+    hosts = {"streak.tech", "streak.zerodha.com"}
+    # the working copy IS the archive root: www.streak.tech/, 127.0.0.1/, ...
+    if out.is_dir():
+        for f in out.iterdir():
+            name = f.name.lower()
+            if not f.is_dir() or name.startswith(("_", ".")):
+                continue
+            if name in ("original-captures", "database", "sitemap",
+                        "backup-reports", "offline-website"):
+                continue
+            if "." in name or name == "localhost":
+                hosts.add(name)
+    return hosts
 
 
 def report(out: Path, by_url: dict):
@@ -1887,16 +2480,21 @@ def main(argv=None) -> int:
                     help="skip what is already downloaded (default on)")
     ap.add_argument("--archive", nargs="?", const="archive", default=None, metavar="FOLDER",
                     help="also download the screenshots the offline archive (archive/) is missing")
+    ap.add_argument("--zip", action="store_true",
+                    help="also write backup-reports/streak-archive.zip")
     ap.add_argument("--no-settle", action="store_true",
                     help="do not re-open pages at the end to capture data that loads late")
     ap.add_argument("--extra-host", action="append", default=[],
                     help="also fetch this host, e.g. beta.streak.tech (repeatable)")
     args = ap.parse_args(argv)
+    ARGS[0] = args
 
     # "mirror-after-login" must mean <project>/mirror-after-login, whatever
     # folder PyCharm runs us from (it uses tools/).
     if not Path(args.out).is_absolute():
         args.out = str(ROOT / args.out)
+    ARCHIVE["root"] = Path(args.out)
+    archive_dirs(ARCHIVE["root"])
     out = Path(args.out)
     token = resolve_token(args.token)
 

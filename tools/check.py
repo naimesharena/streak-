@@ -119,7 +119,8 @@ def resolve_ok(base_file: Path, ref: str, root: Path) -> bool:
     return False
 
 
-SKIP_DIRS = {"_live", "_api"}
+SKIP_DIRS = {"_live", "_api", "original-captures", "database", "sitemap",
+             "backup-reports"}
 
 
 def saved_files(root: Path) -> list[Path]:
@@ -405,6 +406,9 @@ def serve(root: Path, port: int, open_browser: bool, also: list | None = None):
     print(f"\n[serve] your offline site: {url}")
     n_pages = sum(1 for _ in directory.rglob("*.htm*"))
     print(f"[serve] serving folder: {directory}  ({n_pages} page(s))")
+    if (directory / "Open offline copy.bat").is_file():
+        print("[serve] (for the full working copy, double-click "
+              f"{directory / 'Open offline copy.bat'} instead)")
     if n_pages == 0:
         print("[serve] NOTE: this folder has no pages yet -- run fetch.py first.")
     print("[serve] press Ctrl+C in PyCharm to stop")
